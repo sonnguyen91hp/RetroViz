@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(RetroViz VERSION 0.1.0 LANGUAGES CXX)
+project(RetroViz VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,6 +11,7 @@ add_executable(RetroViz WIN32
     src/audio.cpp
     src/dsp.cpp
     src/render.cpp
+    src/palette.cpp
     src/settings.cpp
 )
 

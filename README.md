@@ -12,6 +12,8 @@ priority, 60 fps while music plays and almost nothing when it is quiet.
 1. Download `RetroViz.zip` from the latest [release](../../releases).
 2. Unzip it into a folder you can write to, for example `C:\Tools\RetroViz`.
 3. Double-click `RetroViz.exe`. It opens fullscreen on your second monitor (or the only one).
+4. Right-click the display, open **Show on monitor** and pick the screen it should live on.
+   That choice is saved and it always opens there, even if other monitors are added or removed.
 
 Windows SmartScreen may warn the first time because the exe isn't code-signed: choose
 **More info, then Run anyway**.
@@ -23,12 +25,44 @@ also turn on **Start with Windows**.
 
 | Key | Does |
 | --- | --- |
-| C | Next colour: green, amber, VFD cyan, blue |
+| 1 to 9 | Show on that monitor (numbers match the **Show on monitor** menu) |
+| C | Next colour palette |
+| P | Peak-hold dots on or off |
+| V | VU meters on or off |
 | B | 31 or 16 bands |
-| V | Show or hide the VU meters |
-| M | Move to the next monitor |
 | F or F11 | Fullscreen or window |
+| R | Reload `settings.ini` after editing it |
 | Esc | Hide to tray (click the tray icon to bring it back) |
+
+## Colour palettes
+
+| Palette | Look |
+| --- | --- |
+| Classic green | Green bars, yellow near the top, red at the very top |
+| Amber, VFD cyan, Blue | The same three zones in other colours |
+| LCD green, Amber (one colour) | A single colour from bottom to top |
+| Fire, Ice | Smooth gradient from bottom to top |
+| Rainbow, Sunset | Each bar gets its own colour, from bass to treble |
+| Custom | Your own colours from `settings.ini` |
+
+### Making your own palette
+
+Pick **Custom** in the palette menu, then edit these lines in `settings.ini` and press **R**:
+
+```
+CustomColours=#3DFF6E, 0.70:#FFD23A, 0.86:#FF3B2F
+CustomDirection=height
+CustomBlend=0
+```
+
+- `CustomColours`: colours from the bottom of the bar to the top. A number before a colour
+  (`0.70:`) says where it starts, from 0 (bottom) to 1 (top). Without numbers the colours are
+  spread evenly.
+- `CustomDirection`: `height` colours each bar from bottom to top; `frequency` gives each bar
+  one colour, from bass (left) to treble (right).
+- `CustomBlend`: `0` for hard steps like real LEDs, `1` for a smooth gradient.
+
+Example, purple to pink to white, blended: `CustomColours=#7A3DFF, #FF3DC8, #FFFFFF` with `CustomBlend=1`.
 
 ## Settings
 
@@ -37,9 +71,10 @@ from the keys or menu. Edit it while the app is closed for the finer controls:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| Colour | 0 | 0 green, 1 amber, 2 VFD cyan, 3 blue |
+| Palette | 0 | Palette number, in the order of the menu (0 is Classic green) |
 | Bands | 31 | 31 or 16 |
-| Monitor | -1 | -1 picks the first secondary monitor, otherwise 0, 1, 2... |
+| MonitorId, MonitorName | empty | The monitor chosen from the menu. Empty means the first secondary monitor |
+| ShowPeaks | 1 | Peak-hold dots on or off |
 | ShowVU | 1 | VU meters on or off |
 | Fullscreen | 1 | Start fullscreen |
 | FPS | 60 | Frame cap while music plays |

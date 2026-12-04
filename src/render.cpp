@@ -3,19 +3,10 @@
 #include <cmath>
 #include <cwchar>
 
-const Palette kPalettes[] = {
-    {L"Green",    0x3DFF6E, 0xFFD23A, 0xFF3B2F},
-    {L"Amber",    0xFFAE1A, 0xFFD76A, 0xFF4A24},
-    {L"VFD cyan", 0x5FF6E8, 0xB9FFF7, 0xFF5A7A},
-    {L"Blue",     0x4AA8FF, 0xB8DCFF, 0xFF4A6A},
-};
-const int kPaletteCount = (int)(sizeof(kPalettes) / sizeof(kPalettes[0]));
-
 namespace {
 D2D1_COLOR_F rgb(UINT32 c, float a = 1.f) {
     return D2D1::ColorF(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f, a);
 }
-const Palette& pal(const Settings& s) { return kPalettes[((s.colour % kPaletteCount) + kPaletteCount) % kPaletteCount]; }
 constexpr UINT32 kGlass = 0x040605;
 }  // namespace
 
@@ -99,18 +90,32 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
     if (FAILED(rt_->CreateCompatibleRenderTarget(bt.put()))) return;
     bt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
     bt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    const Palette& p = pal(s);
-    const D2D1_COLOR_F ghost = rgb(p.on, 0.075f), label = rgb(p.on, 0.55f);
+    const Palette& p = activePalette(s);
+    const int nb = a.bandCount();
+    byFrequency_ = p.byFrequency;
+    rowColour_.resize(L.rows);
+    for (int r = 0; r < L.rows; ++r) rowColour_[r] = p.at((float)r / L.rows);
+    bandColour_.resize(nb);
+    for (int b = 0; b < nb; ++b) bandColour_[b] = p.at(nb > 1 ? (float)b / (nb - 1) : 0.f);
+    vuColour_.resize(L.segs);
+    for (int i = 0; i < L.segs; ++i) {
+        // Stepped height palettes keep the real-meter zones: warning from -5 VU, red from 0 VU.
+        const float f = (float)i / L.segs;
+        const float vf = (p.byFrequency || p.blend) ? f
+                         : f >= Analyzer::vuPosition(0.f) ? 0.9f : f >= Analyzer::vuPosition(-5.f) ? 0.75f : 0.f;
+        vuColour_[i] = p.at(vf);
+    }
+    const D2D1_COLOR_F label = rgb(p.at(p.byFrequency ? 0.5f : 0.f), 0.55f);
+    auto ghost = [&](UINT32 c) { return rgb(c, 0.075f); };
 
     bt->BeginDraw();
     bt->Clear(rgb(kGlass));
 
     // Unlit spectrum segments
-    brush_->SetColor(ghost);
-    const int nb = a.bandCount();
     for (int b = 0; b < nb; ++b) {
         const float x = std::round(L.pad + b * (L.bw + L.gap));
         for (int r = 0; r < L.rows; ++r) {
+            brush_->SetColor(ghost(byFrequency_ ? bandColour_[b] : rowColour_[r]));
             const float y = L.specBot - (r + 1) * L.rowH;
             bt->FillRectangle(D2D1::RectF(x, std::round(y + L.rowH * .18f), std::round(x + L.bw),
                                           std::round(y + L.rowH * .82f)), brush_.get());
@@ -134,8 +139,8 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
             const float y = L.vuY + c * (L.vuRowH + 8.f);
             brush_->SetColor(label);
             text(bt.get(), c ? L"R" : L"L", L.pad, y + L.vuRowH / 2 - L.fs * 0.7f, 100, DWRITE_TEXT_ALIGNMENT_LEADING);
-            brush_->SetColor(ghost);
             for (int i = 0; i < L.segs; ++i) {
+                brush_->SetColor(ghost(vuColour_[i]));
                 const float x = L.vuX + i * L.segW;
                 bt->FillRectangle(D2D1::RectF(std::round(x + L.segW * .12f), std::round(y),
                                               std::round(x + L.segW * .88f), std::round(y + L.vuRowH)), brush_.get());
@@ -157,7 +162,7 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
     bg_.reset();
     bt->GetBitmap(bg_.put());
     bgValid_ = true;
-    bgColour_ = s.colour;
+    bgColour_ = s.palette;
     bgBands_ = nb;
     bgVu_ = s.showVu;
 }
@@ -174,10 +179,9 @@ void Renderer::lit(float x, float y, float w, float h, UINT32 c) {
 void Renderer::draw(const Analyzer& a, const Settings& s) {
     if (!rt_ && !createTarget()) return;
     if (rt_->CheckWindowState() & D2D1_WINDOW_STATE_OCCLUDED) return;
-    if (!bgValid_ || bgColour_ != s.colour || bgBands_ != a.bandCount() || bgVu_ != s.showVu) buildBackground(a, s);
+    if (!bgValid_ || bgColour_ != s.palette || bgBands_ != a.bandCount() || bgVu_ != s.showVu) buildBackground(a, s);
 
     const Layout L = layout(a, s);
-    const Palette& p = pal(s);
 
     rt_->BeginDraw();
     if (bg_) rt_->DrawBitmap(bg_.get(), D2D1::RectF(0, 0, L.W, L.H), 1.f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
@@ -190,10 +194,9 @@ void Renderer::draw(const Analyzer& a, const Settings& s) {
         const int on = (int)std::lround(a.level[b] * L.rows);
         const int pk = std::min(L.rows - 1, (int)std::lround(a.peak[b] * L.rows));
         for (int r = 0; r < L.rows; ++r) {
-            const bool isPeak = (r == pk && a.peak[b] > 0.03f);
+            const bool isPeak = s.showPeaks && r == pk && a.peak[b] > 0.03f;
             if (r >= on && !isPeak) continue;
-            const float f = (float)r / L.rows;
-            const UINT32 c = f > 0.86f ? p.red : f > 0.7f ? p.hot : p.on;
+            const UINT32 c = byFrequency_ ? bandColour_[b] : rowColour_[r];
             const float y = L.specBot - (r + 1) * L.rowH;
             const float top = std::round(y + L.rowH * .18f), bot = std::round(y + L.rowH * .82f);
             lit(x, top, w, bot - top, c);
@@ -201,15 +204,13 @@ void Renderer::draw(const Analyzer& a, const Settings& s) {
     }
 
     if (s.showVu) {
-        const float zero = Analyzer::vuPosition(0.f), warn = Analyzer::vuPosition(-5.f);
         for (int ch = 0; ch < 2; ++ch) {
             const float y = std::round(L.vuY + ch * (L.vuRowH + 8.f));
             const int on = (int)std::lround(a.vu[ch] * L.segs);
             const int pk = std::min(L.segs - 1, (int)std::lround(a.vuPeak[ch] * L.segs));
             for (int i = 0; i < L.segs; ++i) {
-                if (i >= on && !(i == pk && a.vuPeak[ch] > 0.03f)) continue;
-                const float f = (float)i / L.segs;
-                const UINT32 c = f >= zero ? p.red : f >= warn ? p.hot : p.on;
+                if (i >= on && !(s.showPeaks && i == pk && a.vuPeak[ch] > 0.03f)) continue;
+                const UINT32 c = vuColour_[i];
                 const float x = std::round(L.vuX + i * L.segW + L.segW * .12f);
                 const float x2 = std::round(L.vuX + i * L.segW + L.segW * .88f);
                 lit(x, y, x2 - x, std::round(L.vuRowH), c);

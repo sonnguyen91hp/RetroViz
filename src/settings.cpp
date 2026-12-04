@@ -14,60 +14,82 @@ std::wstring Settings::iniPath() {
     return p + L"settings.ini";
 }
 
+static std::wstring readStr(const std::wstring& ini, const wchar_t* key, const std::wstring& def) {
+    wchar_t buf[1024];
+    DWORD n = GetPrivateProfileStringW(kSec, key, L"\x1F", buf, 1024, ini.c_str());
+    if (n == 1 && buf[0] == L'\x1F') return def;   // key missing
+    return std::wstring(buf, n);
+}
+
 static int readInt(const std::wstring& ini, const wchar_t* key, int def) {
     return (int)GetPrivateProfileIntW(kSec, key, def, ini.c_str());
 }
 
 static float readFloat(const std::wstring& ini, const wchar_t* key, float def) {
-    wchar_t buf[64];
-    GetPrivateProfileStringW(kSec, key, L"", buf, 64, ini.c_str());
-    if (!buf[0]) return def;
+    std::wstring s = readStr(ini, key, L"");
+    if (s.empty()) return def;
     wchar_t* end = nullptr;
-    float v = (float)wcstod(buf, &end);
-    return end == buf ? def : v;
+    float v = (float)wcstod(s.c_str(), &end);
+    return end == s.c_str() ? def : v;
 }
 
-static void writeVal(const std::wstring& ini, const wchar_t* key, const wchar_t* fmt, double v) {
+static void writeStr(const std::wstring& ini, const wchar_t* key, const std::wstring& v) {
+    WritePrivateProfileStringW(kSec, key, v.c_str(), ini.c_str());
+}
+
+static void writeNum(const std::wstring& ini, const wchar_t* key, const wchar_t* fmt, double v) {
     wchar_t buf[64];
     swprintf(buf, 64, fmt, v);
-    WritePrivateProfileStringW(kSec, key, buf, ini.c_str());
+    writeStr(ini, key, buf);
 }
 
 void Settings::load() {
     const std::wstring ini = iniPath();
     if (GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES) { save(); return; }
-    colour     = readInt(ini, L"Colour", colour);
-    bands      = readInt(ini, L"Bands", bands) == 16 ? 16 : 31;
-    monitor    = readInt(ini, L"Monitor", monitor);
-    showVu     = readInt(ini, L"ShowVU", showVu) != 0;
-    fullscreen = readInt(ini, L"Fullscreen", fullscreen) != 0;
-    fps        = readInt(ini, L"FPS", fps);
-    dbFloor    = readFloat(ini, L"DbFloor", dbFloor);
-    dbCeiling  = readFloat(ini, L"DbCeiling", dbCeiling);
-    tilt       = readFloat(ini, L"TiltDbPerOctave", tilt);
-    fallSpeed  = readFloat(ini, L"FallSpeed", fallSpeed);
-    peakHold   = readFloat(ini, L"PeakHoldSeconds", peakHold);
-    peakFall   = readFloat(ini, L"PeakFallSpeed", peakFall);
-    vuRefDbfs  = readFloat(ini, L"VuZeroAtDbfs", vuRefDbfs);
+    palette     = readInt(ini, L"Palette", readInt(ini, L"Colour", palette));   // "Colour" was the v0.1 name
+    bands       = readInt(ini, L"Bands", bands) == 16 ? 16 : 31;
+    monitorId   = readStr(ini, L"MonitorId", monitorId);
+    monitorName = readStr(ini, L"MonitorName", monitorName);
+    showVu      = readInt(ini, L"ShowVU", showVu) != 0;
+    showPeaks   = readInt(ini, L"ShowPeaks", showPeaks) != 0;
+    fullscreen  = readInt(ini, L"Fullscreen", fullscreen) != 0;
+    fps         = readInt(ini, L"FPS", fps);
+    dbFloor     = readFloat(ini, L"DbFloor", dbFloor);
+    dbCeiling   = readFloat(ini, L"DbCeiling", dbCeiling);
+    tilt        = readFloat(ini, L"TiltDbPerOctave", tilt);
+    fallSpeed   = readFloat(ini, L"FallSpeed", fallSpeed);
+    peakHold    = readFloat(ini, L"PeakHoldSeconds", peakHold);
+    peakFall    = readFloat(ini, L"PeakFallSpeed", peakFall);
+    vuRefDbfs   = readFloat(ini, L"VuZeroAtDbfs", vuRefDbfs);
+    customColours   = readStr(ini, L"CustomColours", customColours);
+    customDirection = readStr(ini, L"CustomDirection", customDirection);
+    customBlend     = readInt(ini, L"CustomBlend", customBlend) != 0;
 
     if (fps < 10) fps = 10;
     if (fps > 240) fps = 240;
     if (dbCeiling <= dbFloor + 6.f) dbCeiling = dbFloor + 6.f;
+    save();   // writes any keys added in newer versions, so they are visible in the file
 }
 
 void Settings::save() const {
     const std::wstring ini = iniPath();
-    writeVal(ini, L"Colour", L"%.0f", colour);
-    writeVal(ini, L"Bands", L"%.0f", bands);
-    writeVal(ini, L"Monitor", L"%.0f", monitor);
-    writeVal(ini, L"ShowVU", L"%.0f", showVu ? 1 : 0);
-    writeVal(ini, L"Fullscreen", L"%.0f", fullscreen ? 1 : 0);
-    writeVal(ini, L"FPS", L"%.0f", fps);
-    writeVal(ini, L"DbFloor", L"%.1f", dbFloor);
-    writeVal(ini, L"DbCeiling", L"%.1f", dbCeiling);
-    writeVal(ini, L"TiltDbPerOctave", L"%.1f", tilt);
-    writeVal(ini, L"FallSpeed", L"%.2f", fallSpeed);
-    writeVal(ini, L"PeakHoldSeconds", L"%.2f", peakHold);
-    writeVal(ini, L"PeakFallSpeed", L"%.2f", peakFall);
-    writeVal(ini, L"VuZeroAtDbfs", L"%.1f", vuRefDbfs);
+    WritePrivateProfileStringW(kSec, L"Colour", nullptr, ini.c_str());   // replaced by Palette
+    writeNum(ini, L"Palette", L"%.0f", palette);
+    writeNum(ini, L"Bands", L"%.0f", bands);
+    writeStr(ini, L"MonitorId", monitorId);
+    writeStr(ini, L"MonitorName", monitorName);
+    writeNum(ini, L"ShowVU", L"%.0f", showVu ? 1 : 0);
+    writeNum(ini, L"ShowPeaks", L"%.0f", showPeaks ? 1 : 0);
+    writeNum(ini, L"Fullscreen", L"%.0f", fullscreen ? 1 : 0);
+    writeNum(ini, L"FPS", L"%.0f", fps);
+    writeNum(ini, L"DbFloor", L"%.1f", dbFloor);
+    writeNum(ini, L"DbCeiling", L"%.1f", dbCeiling);
+    writeNum(ini, L"TiltDbPerOctave", L"%.1f", tilt);
+    writeNum(ini, L"FallSpeed", L"%.2f", fallSpeed);
+    writeNum(ini, L"PeakHoldSeconds", L"%.2f", peakHold);
+    writeNum(ini, L"PeakFallSpeed", L"%.2f", peakFall);
+    writeNum(ini, L"VuZeroAtDbfs", L"%.1f", vuRefDbfs);
+    writeStr(ini, L"CustomColours", customColours);
+    writeStr(ini, L"CustomDirection", customDirection);
+    writeNum(ini, L"CustomBlend", L"%.0f", customBlend ? 1 : 0);
 }

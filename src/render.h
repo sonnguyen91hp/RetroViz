@@ -4,14 +4,8 @@
 #include <dwrite.h>
 #include "com.h"
 #include "dsp.h"
-
-struct Palette {
-    const wchar_t* name;
-    UINT32 on, hot, red;   // 0xRRGGBB: normal segments, upper segments, top/over-zero segments
-};
-
-extern const Palette kPalettes[];
-extern const int kPaletteCount;
+#include "palette.h"
+#include <vector>
 
 // Draws the LED display with Direct2D. The unlit "ghost" grid and labels are
 // pre-rendered into a bitmap, so each frame only draws the lit segments.
@@ -46,6 +40,8 @@ private:
     Com<ID2D1Bitmap> bg_;
     bool bgValid_ = false;
     int bgColour_ = -1, bgBands_ = -1;
+    std::vector<UINT32> rowColour_, bandColour_, vuColour_;   // per-segment colours from the palette
+    bool byFrequency_ = false;
     bool bgVu_ = false;
     float fontSize_ = 0;
 };

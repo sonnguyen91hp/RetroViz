@@ -11,6 +11,7 @@
 
 #include "audio.h"
 #include "dsp.h"
+#include "palette.h"
 #include "render.h"
 #include "settings.h"
 
@@ -23,8 +24,9 @@ constexpr UINT    WM_TRAY    = WM_APP + 1;
 constexpr UINT    kTimerCursor = 1;
 
 enum Cmd : UINT {
-    CMD_COLOUR0 = 100,   // +palette index
-    CMD_BANDS31 = 200, CMD_BANDS16, CMD_VU, CMD_MONITOR, CMD_FULLSCREEN, CMD_AUTOSTART, CMD_SHOWHIDE, CMD_EXIT,
+    CMD_PALETTE0 = 100,   // +palette index
+    CMD_BANDS31 = 200, CMD_BANDS16, CMD_VU, CMD_PEAKS, CMD_FULLSCREEN, CMD_AUTOSTART, CMD_RELOAD, CMD_SHOWHIDE, CMD_EXIT,
+    CMD_MONITOR0 = 300,   // +monitor index
 };
 
 struct App {
@@ -42,35 +44,93 @@ struct App {
 
 // ---------- monitors ----------
 
-std::vector<RECT> monitors() {
-    struct Mon { RECT rc; bool primary; };
-    std::vector<Mon> list;
+struct Monitor {
+    RECT rc{};
+    bool primary = false;
+    std::wstring gdi;    // \\.\DISPLAY2 - can change when cables move
+    std::wstring id;     // device path of the physical monitor - stable, saved in settings.ini
+    std::wstring name;   // friendly name, e.g. "DELL U2723QE"
+};
+
+std::vector<Monitor> monitors() {
+    std::vector<Monitor> list;
     EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR m, HDC, LPRECT, LPARAM p) -> BOOL {
-        MONITORINFO mi{sizeof(mi)};
+        MONITORINFOEXW mi{};
+        mi.cbSize = sizeof(mi);
         GetMonitorInfoW(m, &mi);
-        reinterpret_cast<std::vector<Mon>*>(p)->push_back({mi.rcMonitor, (mi.dwFlags & MONITORINFOF_PRIMARY) != 0});
+        Monitor mon;
+        mon.rc = mi.rcMonitor;
+        mon.primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+        mon.gdi = mi.szDevice;
+        reinterpret_cast<std::vector<Monitor>*>(p)->push_back(mon);
         return TRUE;
     }, reinterpret_cast<LPARAM>(&list));
+
+    // Friendly names and stable ids come from the display configuration API.
+    UINT32 np = 0, nm = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) == ERROR_SUCCESS) {
+        std::vector<DISPLAYCONFIG_PATH_INFO> paths(np);
+        std::vector<DISPLAYCONFIG_MODE_INFO> modes(nm);
+        if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths.data(), &nm, modes.data(), nullptr) == ERROR_SUCCESS) {
+            for (UINT32 i = 0; i < np; ++i) {
+                DISPLAYCONFIG_SOURCE_DEVICE_NAME src{};
+                src.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+                src.header.size = sizeof(src);
+                src.header.adapterId = paths[i].sourceInfo.adapterId;
+                src.header.id = paths[i].sourceInfo.id;
+                if (DisplayConfigGetDeviceInfo(&src.header) != ERROR_SUCCESS) continue;
+                DISPLAYCONFIG_TARGET_DEVICE_NAME tgt{};
+                tgt.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+                tgt.header.size = sizeof(tgt);
+                tgt.header.adapterId = paths[i].targetInfo.adapterId;
+                tgt.header.id = paths[i].targetInfo.id;
+                if (DisplayConfigGetDeviceInfo(&tgt.header) != ERROR_SUCCESS) continue;
+                for (auto& m : list) {
+                    if (m.gdi != src.viewGdiDeviceName || !m.id.empty()) continue;
+                    m.name = tgt.monitorFriendlyDeviceName;
+                    m.id = tgt.monitorDevicePath;
+                }
+            }
+        }
+    }
+    for (auto& m : list) {
+        if (m.id.empty()) m.id = m.gdi;
+        if (m.name.empty()) m.name = L"Display";
+    }
     // Stable order: primary first, then left to right.
-    std::stable_sort(list.begin(), list.end(), [](const Mon& a, const Mon& b) {
+    std::stable_sort(list.begin(), list.end(), [](const Monitor& a, const Monitor& b) {
         if (a.primary != b.primary) return a.primary;
         return a.rc.left != b.rc.left ? a.rc.left < b.rc.left : a.rc.top < b.rc.top;
     });
-    std::vector<RECT> out;
-    for (auto& m : list) out.push_back(m.rc);
-    return out;
+    return list;
 }
 
-int resolvedMonitor(int count) {
-    if (count <= 0) return 0;
-    if (app.cfg.monitor < 0) return count > 1 ? 1 : 0;   // auto: first secondary monitor
-    return app.cfg.monitor % count;
+// The saved monitor if it is connected; otherwise the first secondary monitor.
+// A missing monitor does not overwrite the saved choice, so it comes back when reconnected.
+int resolvedMonitor(const std::vector<Monitor>& mons) {
+    if (mons.empty()) return 0;
+    if (!app.cfg.monitorId.empty()) {
+        for (size_t i = 0; i < mons.size(); ++i)
+            if (_wcsicmp(mons[i].id.c_str(), app.cfg.monitorId.c_str()) == 0) return (int)i;
+        int byName = -1, matches = 0;
+        for (size_t i = 0; i < mons.size(); ++i)
+            if (!app.cfg.monitorName.empty() && mons[i].name == app.cfg.monitorName) { byName = (int)i; ++matches; }
+        if (matches == 1) return byName;   // same monitor on a different port
+    }
+    return mons.size() > 1 ? 1 : 0;
+}
+
+std::wstring monitorLabel(const Monitor& m, int index) {
+    wchar_t buf[256];
+    swprintf(buf, 256, L"%d.  %ls   %ld\u00D7%ld%ls\t%d", index + 1, m.name.c_str(), m.rc.right - m.rc.left,
+             m.rc.bottom - m.rc.top, m.primary ? L"  (main display)" : L"", index + 1);
+    return buf;
 }
 
 void placeWindow() {
     auto mons = monitors();
     if (mons.empty()) return;
-    const RECT rc = mons[resolvedMonitor((int)mons.size())];
+    const RECT rc = mons[resolvedMonitor(mons)].rc;
     if (app.cfg.fullscreen) {
         SetWindowLongPtrW(app.hwnd, GWL_STYLE, WS_POPUP | (app.visible ? WS_VISIBLE : 0));
         SetWindowPos(app.hwnd, HWND_TOP, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
@@ -181,20 +241,31 @@ void setVisible(bool v) {
 
 void showMenu() {
     HMENU colours = CreatePopupMenu();
-    for (int i = 0; i < kPaletteCount; ++i)
-        AppendMenuW(colours, MF_STRING | (i == app.cfg.colour ? MF_CHECKED : 0), CMD_COLOUR0 + i, kPalettes[i].name);
+    const auto pals = allPalettes(app.cfg);
+    for (int i = 0; i < (int)pals.size(); ++i) {
+        if (i == (int)pals.size() - 1) AppendMenuW(colours, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(colours, MF_STRING | (i == app.cfg.palette ? MF_CHECKED : 0), CMD_PALETTE0 + i, pals[i].name.c_str());
+    }
+    HMENU screens = CreatePopupMenu();
+    const auto mons = monitors();
+    const int current = resolvedMonitor(mons);
+    for (int i = 0; i < (int)mons.size(); ++i)
+        AppendMenuW(screens, MF_STRING | (i == current ? MF_CHECKED : 0), CMD_MONITOR0 + i, monitorLabel(mons[i], i).c_str());
     HMENU bands = CreatePopupMenu();
     AppendMenuW(bands, MF_STRING | (app.cfg.bands == 31 ? MF_CHECKED : 0), CMD_BANDS31, L"31 bands (1/3 octave)");
     AppendMenuW(bands, MF_STRING | (app.cfg.bands == 16 ? MF_CHECKED : 0), CMD_BANDS16, L"16 bands (2/3 octave)");
 
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(colours), L"Colour\tC");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(screens), L"Show on monitor");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(colours), L"Colour palette\tC");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(bands), L"Bands\tB");
+    AppendMenuW(m, MF_STRING | (app.cfg.showPeaks ? MF_CHECKED : 0), CMD_PEAKS, L"Peak-hold dots\tP");
     AppendMenuW(m, MF_STRING | (app.cfg.showVu ? MF_CHECKED : 0), CMD_VU, L"VU meters\tV");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, CMD_MONITOR, L"Next monitor\tM");
     AppendMenuW(m, MF_STRING | (app.cfg.fullscreen ? MF_CHECKED : 0), CMD_FULLSCREEN, L"Fullscreen\tF");
     AppendMenuW(m, MF_STRING | (autostartEnabled() ? MF_CHECKED : 0), CMD_AUTOSTART, L"Start with Windows");
+    AppendMenuW(m, MF_STRING, CMD_RELOAD, L"Reload settings.ini\tR");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, CMD_SHOWHIDE, app.visible ? L"Hide to tray\tEsc" : L"Show");
     AppendMenuW(m, MF_STRING, CMD_EXIT, L"Exit");
@@ -209,17 +280,25 @@ void showMenu() {
 
 void command(UINT id) {
     Settings& c = app.cfg;
-    if (id >= CMD_COLOUR0 && id < CMD_COLOUR0 + (UINT)kPaletteCount) c.colour = (int)(id - CMD_COLOUR0);
-    else switch (id) {
+    if (id >= CMD_PALETTE0 && id < CMD_PALETTE0 + (UINT)paletteCount()) c.palette = (int)(id - CMD_PALETTE0);
+    else if (id >= CMD_MONITOR0 && id < CMD_MONITOR0 + 50) {
+        const auto mons = monitors();
+        const size_t i = id - CMD_MONITOR0;
+        if (i >= mons.size()) return;
+        c.monitorId = mons[i].id;
+        c.monitorName = mons[i].name;
+        placeWindow();
+    } else switch (id) {
         case CMD_BANDS31: c.bands = 31; app.analyzer.configure(31); break;
         case CMD_BANDS16: c.bands = 16; app.analyzer.configure(16); break;
         case CMD_VU: c.showVu = !c.showVu; break;
-        case CMD_MONITOR: {
-            const int n = (int)monitors().size();
-            c.monitor = n ? (resolvedMonitor(n) + 1) % n : 0;
+        case CMD_PEAKS: c.showPeaks = !c.showPeaks; break;
+        case CMD_RELOAD:
+            c.load();
+            refreshPalettes(c);
+            app.analyzer.configure(c.bands);
             placeWindow();
             break;
-        }
         case CMD_FULLSCREEN: c.fullscreen = !c.fullscreen; placeWindow(); break;
         case CMD_AUTOSTART: setAutostart(!autostartEnabled()); return;
         case CMD_SHOWHIDE: setVisible(!app.visible); return;
@@ -227,6 +306,7 @@ void command(UINT id) {
         default: return;
     }
     c.save();
+    refreshPalettes(c);
     app.renderer.invalidateBackground();
     app.dirty = true;
 }
@@ -253,10 +333,14 @@ LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_KEYDOWN:
             switch (wp) {
-                case 'C': command(CMD_COLOUR0 + (app.cfg.colour + 1) % kPaletteCount); break;
+                case 'C': command(CMD_PALETTE0 + (app.cfg.palette + 1) % paletteCount()); break;
+                case 'P': command(CMD_PEAKS); break;
+                case 'R': command(CMD_RELOAD); break;
                 case 'B': command(app.cfg.bands == 31 ? CMD_BANDS16 : CMD_BANDS31); break;
                 case 'V': command(CMD_VU); break;
-                case 'M': command(CMD_MONITOR); break;
+                case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
+                    command(CMD_MONITOR0 + (UINT)(wp - '1'));
+                    break;
                 case 'F': case VK_F11: command(CMD_FULLSCREEN); break;
                 case VK_ESCAPE: setVisible(false); break;
             }
@@ -324,6 +408,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     app.cfg.load();
+    refreshPalettes(app.cfg);
     app.analyzer.configure(app.cfg.bands);
     app.icon = makeIcon();
     app.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
