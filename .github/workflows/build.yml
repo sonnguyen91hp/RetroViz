@@ -37,6 +37,18 @@ jobs:
           name: RetroViz
           path: dist/
 
+      - name: Publish release for a new version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = (Select-String -Path CMakeLists.txt -Pattern 'project\(RetroViz VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $tag = "v$ver"
+          gh release view $tag --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) { Write-Host "$tag already released"; exit 0 }
+          gh release create $tag RetroViz.zip --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "RetroViz $tag" --generate-notes
+
       - name: Attach zip to release
         if: github.event_name == 'release'
         shell: pwsh

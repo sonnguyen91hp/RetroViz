@@ -88,7 +88,7 @@ from the keys or menu. Edit it while the app is closed for the finer controls:
 
 ## Building from source
 
-Every push builds automatically on GitHub Actions (download it from the run's artifacts). Publishing a GitHub release attaches `RetroViz.zip` to it.
+Every push builds automatically on GitHub Actions. When the version in `CMakeLists.txt` changes, the build publishes a new release with `RetroViz.zip` attached.
 To build locally you need Visual Studio 2022 (Desktop C++) or the Build Tools, and CMake:
 
 ```
