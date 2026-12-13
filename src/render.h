@@ -19,7 +19,7 @@ public:
 private:
     struct Meter { float x, y, w, h, cx, cy, R, clipBot; };
     struct Layout {
-        float W, H, pad, fs;
+        float W, H, pad, fs, lab;
         float specTop, specBot, bw, gap, rowH;
         int rows;
         float vuX, vuW, vuY, vuRowH, segW;

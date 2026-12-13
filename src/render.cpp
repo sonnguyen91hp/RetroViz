@@ -60,28 +60,49 @@ unsigned Renderer::bgKey(const Analyzer& a, const Settings& s) const {
            (unsigned)s.analogVu << 17 | (unsigned)s.compact << 18 | (unsigned)s.trace << 19;
 }
 
+// Vertical stack, top to bottom: [RHYTHM label, trace] gap [SPECTRUM label, bars, frequency labels]
+// gap [VU]. Thin outer margins, generous gaps between sections.
 Renderer::Layout Renderer::layout(const Analyzer& a, const Settings& s) const {
     Layout L{};
     D2D1_SIZE_F sz = rt_->GetSize();
     L.W = sz.width;
     L.H = sz.height;
-    L.pad = std::max(16.f, L.W * 0.03f);
+    L.pad = std::max(16.f, L.W * 0.03f);              // left/right margin
     L.fs = std::clamp(L.H * 0.022f, 11.f, 30.f);
-    const float vuBlock = !s.showVu ? 0.f : s.analogVu ? L.H * 0.30f : L.H * 0.2f;
+    L.lab = L.fs * 1.7f;                              // height of a section label row
+    const float mV = std::max(10.f, L.H * 0.022f);    // top/bottom margin
+    const float gapS = std::max(L.fs * 2.2f, L.H * 0.04f);   // empty space between sections
 
-    const float contentTop = L.pad + L.fs * 1.8f;
-    L.specBot = L.H - L.pad - L.fs * 1.8f - vuBlock;
-    L.specTop = contentTop;
+    const float top = mV, bottom = L.H - mV;
+
+    // VU section, anchored to the bottom.
+    float vuTop = bottom;
+    if (s.showVu) {
+        if (s.analogVu) {
+            vuTop = bottom - L.H * 0.27f;
+        } else {
+            const float rowsH = L.H * 0.13f;
+            vuTop = bottom - (L.lab + rowsH + L.lab);    // label, two LED rows, scale numbers
+            L.vuY = vuTop + L.lab;
+            L.vuRowH = std::max(6.f, (rowsH - 8.f) / 2.f);
+        }
+    }
+
+    // Spectrum: label row above, frequency labels below.
+    L.specBot = (s.showVu ? vuTop - gapS : bottom) - L.lab;
+    const float fullTop = top + L.lab;
+    L.specTop = fullTop;
     L.showTrace = false;
     if (s.compact) {
-        // Spectrum at 70% height; the freed band on top holds the rhythm trace.
-        L.specTop = L.specBot - 0.7f * (L.specBot - contentTop);
+        const float full = L.specBot - fullTop;
+        L.specTop = L.specBot - 0.7f * full;
         if (s.trace) {
-            L.showTrace = true;
+            // The trace takes the freed space, with its own label row and a gap above the spectrum label.
             L.trX0 = L.pad;
             L.trX1 = L.W - L.pad - L.fs * 7.f;
-            L.trY0 = contentTop;
-            L.trY1 = L.specTop - L.fs * 1.8f;
+            L.trY0 = top + L.lab;
+            L.trY1 = L.specTop - L.lab - gapS;
+            if (L.trY1 - L.trY0 > L.fs * 3.f) L.showTrace = true;
         }
     }
     L.rows = std::clamp((int)std::lround((L.specBot - L.specTop) / (L.H / 48.f)), 10, 40);
@@ -94,18 +115,14 @@ Renderer::Layout Renderer::layout(const Analyzer& a, const Settings& s) const {
     if (s.showVu && !s.analogVu) {
         L.vuX = L.pad + L.fs * 1.6f;
         L.vuW = L.W - L.pad - L.vuX;
-        const float top = L.specBot + L.fs * 1.8f;
-        L.vuY = top + L.fs * 1.4f;
-        L.vuRowH = std::max(6.f, (L.H - L.pad - L.vuY - L.fs * 1.6f - 8.f) / 2.f);
         L.segW = L.vuW / L.segs;
     }
     if (s.showVu && s.analogVu) {
-        const float top = L.specBot + L.fs * 2.2f, bot = L.H - L.pad;
         const float gap = L.pad * 1.5f;
-        float h = bot - top;
+        float h = bottom - vuTop;
         float w = std::min(h * 1.75f, (L.W - 2 * L.pad - gap) / 2.f);
         h = std::min(h, w / 1.45f);
-        const float total = 2 * w + gap, x0 = (L.W - total) / 2.f, y0 = top + (bot - top - h) / 2.f;
+        const float total = 2 * w + gap, x0 = (L.W - total) / 2.f, y0 = vuTop + (bottom - vuTop - h) / 2.f;
         for (int c = 0; c < 2; ++c) {
             Meter& m = L.meter[c];
             m.x = x0 + c * (w + gap);
@@ -270,11 +287,10 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
 
     // Labels
     brush_->SetColor(label);
-    if (L.showTrace) text(bt.get(), L"RHYTHM", L.pad, L.pad, 400, DWRITE_TEXT_ALIGNMENT_LEADING);
-    text(bt.get(), L"SPECTRUM", L.pad, L.showTrace ? L.specTop - L.fs * 1.5f : L.specTop - L.fs * 1.8f, 400,
-         DWRITE_TEXT_ALIGNMENT_LEADING);
+    if (L.showTrace) text(bt.get(), L"RHYTHM", L.pad, L.trY0 - L.lab, 400, DWRITE_TEXT_ALIGNMENT_LEADING);
+    text(bt.get(), L"SPECTRUM", L.pad, L.specTop - L.lab, 400, DWRITE_TEXT_ALIGNMENT_LEADING);
     text(bt.get(), nb == 31 ? L"31-BAND  1/3 OCTAVE" : L"16-BAND  2/3 OCTAVE", L.W - L.pad - 400,
-         L.showTrace ? L.specTop - L.fs * 1.5f : L.pad, 400, DWRITE_TEXT_ALIGNMENT_TRAILING);
+         L.specTop - L.lab, 400, DWRITE_TEXT_ALIGNMENT_TRAILING);
     const int every = std::max(1, (int)std::ceil(L.fs * 2.6f / (L.bw + L.gap)));
     for (int b = 0; b < nb; b += every) {
         const float cx = L.pad + b * (L.bw + L.gap) + L.bw / 2;
@@ -297,7 +313,7 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
     }
 
     if (s.showVu && !s.analogVu) {
-        text(bt.get(), L"VU", L.pad, L.vuY - L.fs * 1.4f, 100, DWRITE_TEXT_ALIGNMENT_LEADING);
+        text(bt.get(), L"VU", L.pad, L.vuY - L.lab, 100, DWRITE_TEXT_ALIGNMENT_LEADING);
         for (int c = 0; c < 2; ++c) {
             const float y = L.vuY + c * (L.vuRowH + 8.f);
             brush_->SetColor(label);
