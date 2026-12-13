@@ -52,6 +52,13 @@ void Settings::load() {
     monitorName = readStr(ini, L"MonitorName", monitorName);
     showVu      = readInt(ini, L"ShowVU", showVu) != 0;
     showPeaks   = readInt(ini, L"ShowPeaks", showPeaks) != 0;
+    peakStyle   = readInt(ini, L"PeakStyle", peakStyle) == 1 ? 1 : 0;
+    analogVu    = readInt(ini, L"AnalogVU", analogVu) != 0;
+    compact     = readInt(ini, L"CompactSpectrum", compact) != 0;
+    trace       = readInt(ini, L"RhythmTrace", trace) != 0;
+    autoLevel   = readInt(ini, L"AutoLevel", autoLevel) != 0;
+    peakRise    = readFloat(ini, L"PeakRiseSpeed", peakRise);
+    autoLevelDecay = readFloat(ini, L"AutoLevelDecayDbPerMin", autoLevelDecay);
     fullscreen  = readInt(ini, L"Fullscreen", fullscreen) != 0;
     fps         = readInt(ini, L"FPS", fps);
     dbFloor     = readFloat(ini, L"DbFloor", dbFloor);
@@ -80,6 +87,13 @@ void Settings::save() const {
     writeStr(ini, L"MonitorName", monitorName);
     writeNum(ini, L"ShowVU", L"%.0f", showVu ? 1 : 0);
     writeNum(ini, L"ShowPeaks", L"%.0f", showPeaks ? 1 : 0);
+    writeNum(ini, L"PeakStyle", L"%.0f", peakStyle);
+    writeNum(ini, L"AnalogVU", L"%.0f", analogVu ? 1 : 0);
+    writeNum(ini, L"CompactSpectrum", L"%.0f", compact ? 1 : 0);
+    writeNum(ini, L"RhythmTrace", L"%.0f", trace ? 1 : 0);
+    writeNum(ini, L"AutoLevel", L"%.0f", autoLevel ? 1 : 0);
+    writeNum(ini, L"PeakRiseSpeed", L"%.2f", peakRise);
+    writeNum(ini, L"AutoLevelDecayDbPerMin", L"%.1f", autoLevelDecay);
     writeNum(ini, L"Fullscreen", L"%.0f", fullscreen ? 1 : 0);
     writeNum(ini, L"FPS", L"%.0f", fps);
     writeNum(ini, L"DbFloor", L"%.1f", dbFloor);

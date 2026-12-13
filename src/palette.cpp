@@ -85,6 +85,27 @@ std::vector<Palette> allPalettes(const Settings& s) {
         {L"Rainbow (by frequency)", {{0, 0xFF3B3B}, {.17f, 0xFF9A2E}, {.33f, 0xFFE53B}, {.5f, 0x3DFF6E},
                                      {.67f, 0x3FD9FF}, {.83f, 0x4A6BFF}, {1, 0xB04AFF}}, true, true},
         {L"Sunset (by frequency)",  {{0, 0xFF3D7F}, {.5f, 0xFF8A3D}, {1, 0xFFD23A}}, true, true},
+
+        // Traditional Japanese colours (nippon-iro): kurenai, momo, sakura, asagi, yamabuki, shu, wakatake.
+        {L"Japan: Sakura",          {{0, 0xCB1B45}, {.55f, 0xF596AA}, {1, 0xFEDFE1}}, false, true},
+        {L"Japan: Asagi and Shu",   {{0, 0x33A6B8}, {.70f, 0xFFB11B}, {.86f, 0xEB6101}}, false, false},
+        {L"Japan: Ukiyo-e (by frequency)", {{0, 0x2B5F9E}, {.25f, 0x33A6B8}, {.45f, 0x5DAC81}, {.65f, 0xFFB11B},
+                                             {.85f, 0xEB6101}, {1, 0xCB1B45}}, true, true},
+
+        // Warhammer 40,000: Space Marine 2 - Ultramarine blue, gilded trim, blood red.
+        {L"Space Marine 2: Ultramarines", {{0, 0x2F6BD6}, {.70f, 0xD4AF37}, {.86f, 0xC0141E}}, false, false},
+        {L"Space Marine 2: Imperial gold", {{0, 0x8C6A1C}, {.5f, 0xD4AF37}, {1, 0xFFF2C2}}, false, true},
+
+        // Warhammer 40,000: Darktide - sickly hive-city green, bone, rust; and a plague gradient.
+        {L"Darktide: Hive green",   {{0, 0x7FA650}, {.70f, 0xD8CFA6}, {.86f, 0xC2491D}}, false, false},
+        {L"Darktide: Plague (by frequency)", {{0, 0x4E6B1F}, {.35f, 0x9DB83A}, {.7f, 0xD9C84A}, {1, 0xB5651D}},
+         true, true},
+
+        // Cyberpunk 2077 - signature yellow, HUD red and netrunner cyan, neon magenta.
+        {L"Cyberpunk: Night City yellow", {{0, 0xFCEE0A}, {.70f, 0x00F0FF}, {.86f, 0xFF003C}}, false, false},
+        {L"Cyberpunk: Netrunner HUD",     {{0, 0xFF5F56}, {.70f, 0x5EF6FF}, {.86f, 0xFCEE0A}}, false, false},
+        {L"Cyberpunk: Neon (by frequency)", {{0, 0x00F0FF}, {.35f, 0x7B2BFF}, {.7f, 0xFF2A6D}, {1, 0xFCEE0A}},
+         true, true},
     };
     v.push_back(parseCustom(s));
     return v;

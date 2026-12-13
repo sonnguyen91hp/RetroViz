@@ -9,6 +9,11 @@ struct Settings {
     std::wstring monitorName;   // shown in settings.ini so you can tell which one it is
     bool  showVu      = true;   // show the L/R VU meters under the spectrum
     bool  showPeaks   = true;   // show the peak-hold dots
+    int   peakStyle   = 0;      // 0 = dots fall after the hold, 1 = dots fly upward and vanish
+    bool  analogVu    = false;  // analog needle meters instead of LED bars
+    bool  compact     = false;  // spectrum at 70% height
+    bool  trace       = true;   // rhythm trace in the space a compact spectrum frees up
+    bool  autoLevel   = true;   // full bar height follows the loudest level reached
     bool  fullscreen  = true;
     int   fps         = 60;     // frame cap while music plays
     float dbFloor     = -60.f;  // band level shown as an empty bar
@@ -17,6 +22,8 @@ struct Settings {
     float fallSpeed   = 1.4f;   // bar fall speed, full height per second
     float peakHold    = 1.5f;   // seconds a peak dot stays before falling
     float peakFall    = 0.7f;   // peak dot fall speed, full height per second
+    float peakRise    = 0.9f;   // peak dot fly-up speed, full height per second
+    float autoLevelDecay = 3.f; // dB per minute the auto level relaxes, so it adapts to quieter music
     float vuRefDbfs   = -18.f;  // digital level that reads 0 VU
 
     // Custom palette: colours from bottom to top (or low to high frequency), optionally with positions.

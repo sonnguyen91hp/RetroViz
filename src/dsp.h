@@ -24,6 +24,19 @@ public:
     std::vector<float> level, peak;
     float vu[2] = {0, 0}, vuPeak[2] = {0, 0};
 
+    // Analog meter: needle position 0..1 on a real VU scale (1 = +3 VU), with mechanical overshoot.
+    float needle[2] = {0, 0};
+    bool  peakLamp[2] = {false, false};
+    static float needlePosition(float db);   // VU dB -> 0..1 on the analog scale
+
+    // Rhythm trace: a sweeping heartbeat-style line driven by bass hits.
+    static constexpr int kTrace = 600;
+    std::vector<float> trace = std::vector<float>(kTrace, 0.f);
+    int   traceHead = 0;   // next sample to write; the sweep is drawn left to right
+    float bpm = 0;         // 0 = no steady beat found
+
+    float autoCeilingDb() const { return maxDb_; }
+
     // VU scale: position (0..1) of a VU dB value, shared with the renderer for labels.
     static float vuPosition(float db);
 
@@ -37,4 +50,8 @@ private:
     std::vector<std::complex<float>> buf_, twiddle_;
     std::vector<int> bitrev_;
     bool active_ = true;
+    float maxDb_ = -1000.f;
+    float needleVel_[2] = {0, 0}, lampTimer_[2] = {0, 0};
+    float traceAcc_ = 0, traceLast_ = 0, bassSlow_ = 0, time_ = 0, lastBeat_ = -10;
+    std::vector<float> intervals_;
 };

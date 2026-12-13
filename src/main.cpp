@@ -6,6 +6,8 @@
 #include <mmsystem.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cwchar>
 #include <string>
 #include <vector>
 
@@ -25,7 +27,8 @@ constexpr UINT    kTimerCursor = 1;
 
 enum Cmd : UINT {
     CMD_PALETTE0 = 100,   // +palette index
-    CMD_BANDS31 = 200, CMD_BANDS16, CMD_VU, CMD_PEAKS, CMD_FULLSCREEN, CMD_AUTOSTART, CMD_RELOAD, CMD_SHOWHIDE, CMD_EXIT,
+    CMD_BANDS31 = 200, CMD_BANDS16, CMD_VU, CMD_PEAKS, CMD_PEAKFALL, CMD_PEAKFLY, CMD_ANALOG,
+    CMD_COMPACT, CMD_TRACE, CMD_AUTOLEVEL, CMD_FULLSCREEN, CMD_AUTOSTART, CMD_RELOAD, CMD_SHOWHIDE, CMD_EXIT,
     CMD_MONITOR0 = 300,   // +monitor index
 };
 
@@ -260,8 +263,20 @@ void showMenu() {
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(colours), L"Colour palette\tC");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(bands), L"Bands\tB");
-    AppendMenuW(m, MF_STRING | (app.cfg.showPeaks ? MF_CHECKED : 0), CMD_PEAKS, L"Peak-hold dots\tP");
+    HMENU peaks = CreatePopupMenu();
+    AppendMenuW(peaks, MF_STRING | (app.cfg.showPeaks ? MF_CHECKED : 0), CMD_PEAKS, L"Show peak dots\tP");
+    AppendMenuW(peaks, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(peaks, MF_STRING | (app.cfg.peakStyle == 0 ? MF_CHECKED : 0), CMD_PEAKFALL, L"Hold, then fall\tU");
+    AppendMenuW(peaks, MF_STRING | (app.cfg.peakStyle == 1 ? MF_CHECKED : 0), CMD_PEAKFLY, L"Hold, then fly up\tU");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(peaks), L"Peak dots");
+    AppendMenuW(m, MF_STRING | (app.cfg.autoLevel ? MF_CHECKED : 0), CMD_AUTOLEVEL, L"Auto level (bars reach the top)\tL");
+    AppendMenuW(m, MF_STRING | (app.cfg.compact ? MF_CHECKED : 0), CMD_COMPACT, L"Compact spectrum (70% height)\tH");
+    AppendMenuW(m, MF_STRING | (app.cfg.trace ? MF_CHECKED : 0) | (app.cfg.compact ? 0 : MF_GRAYED), CMD_TRACE,
+                L"Rhythm trace above spectrum\tT");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | (app.cfg.showVu ? MF_CHECKED : 0), CMD_VU, L"VU meters\tV");
+    AppendMenuW(m, MF_STRING | (app.cfg.analogVu ? MF_CHECKED : 0) | (app.cfg.showVu ? 0 : MF_GRAYED), CMD_ANALOG,
+                L"Analog needle meters\tA");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | (app.cfg.fullscreen ? MF_CHECKED : 0), CMD_FULLSCREEN, L"Fullscreen\tF");
     AppendMenuW(m, MF_STRING | (autostartEnabled() ? MF_CHECKED : 0), CMD_AUTOSTART, L"Start with Windows");
@@ -293,6 +308,15 @@ void command(UINT id) {
         case CMD_BANDS16: c.bands = 16; app.analyzer.configure(16); break;
         case CMD_VU: c.showVu = !c.showVu; break;
         case CMD_PEAKS: c.showPeaks = !c.showPeaks; break;
+        case CMD_PEAKFALL: c.peakStyle = 0; c.showPeaks = true; break;
+        case CMD_PEAKFLY: c.peakStyle = 1; c.showPeaks = true; break;
+        case CMD_ANALOG: c.analogVu = !c.analogVu; c.showVu = true; break;
+        case CMD_COMPACT: c.compact = !c.compact; break;
+        case CMD_TRACE:
+            if (!c.compact) { c.compact = true; c.trace = true; }   // the trace lives in the compact layout's top band
+            else c.trace = !c.trace;
+            break;
+        case CMD_AUTOLEVEL: c.autoLevel = !c.autoLevel; break;
         case CMD_RELOAD:
             c.load();
             refreshPalettes(c);
@@ -335,6 +359,11 @@ LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             switch (wp) {
                 case 'C': command(CMD_PALETTE0 + (app.cfg.palette + 1) % paletteCount()); break;
                 case 'P': command(CMD_PEAKS); break;
+                case 'U': command(app.cfg.peakStyle == 0 ? CMD_PEAKFLY : CMD_PEAKFALL); break;
+                case 'A': command(CMD_ANALOG); break;
+                case 'H': command(CMD_COMPACT); break;
+                case 'T': command(CMD_TRACE); break;
+                case 'L': command(CMD_AUTOLEVEL); break;
                 case 'R': command(CMD_RELOAD); break;
                 case 'B': command(app.cfg.bands == 31 ? CMD_BANDS16 : CMD_BANDS31); break;
                 case 'V': command(CMD_VU); break;
@@ -391,7 +420,27 @@ double now() {
 
 }  // namespace
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+// --demo: a built-in test signal (noise bed plus a 120 BPM kick) instead of system audio,
+// to preview looks and settings without playing music.
+void demoSignal(float* l, float* r, int n, double t) {
+    static unsigned seed = 1;
+    static float b0 = 0, b1 = 0, b2 = 0;
+    const float swell = 0.10f + 0.06f * (float)std::sin(t * 0.7);
+    for (int i = 0; i < n; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        const float w = ((seed >> 9) / 8388608.f - 1.f) * 0.3f;
+        b0 = 0.99765f * b0 + w * 0.0990460f;
+        b1 = 0.96300f * b1 + w * 0.2965164f;
+        b2 = 0.57000f * b2 + w * 1.0526913f;
+        const double ts = t - (n - i) / 48000.0, ph = std::fmod(ts, 0.5);
+        const float kick = ph < 0.12 ? 0.7f * (float)(std::exp(-ph * 30) * std::sin(2 * 3.14159265 * 55 * ph)) : 0.f;
+        l[i] = (b0 + b1 + b2) * swell + kick;
+        r[i] = l[i] * 0.92f;
+    }
+}
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
+    const bool demo = cmdLine && wcsstr(cmdLine, L"--demo");
     // One copy only: a second launch just brings the running one back.
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"RetroViz.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -434,7 +483,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         MessageBoxW(nullptr, L"Direct2D could not start.", kTitle, MB_ICONERROR);
         return 1;
     }
-    app.capture.start();
+    if (!demo) app.capture.start();
 
     std::vector<float> l(Analyzer::kFft), r(Analyzer::kFft);
     uint64_t lastCount = 0;
@@ -457,7 +506,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         bool silent = true;
         if (app.visible) {
             uint64_t count = 0;
-            const int rate = app.capture.snapshot(l.data(), r.data(), Analyzer::kFft, count);
+            int rate = app.capture.snapshot(l.data(), r.data(), Analyzer::kFft, count);
+            if (demo) { demoSignal(l.data(), r.data(), Analyzer::kFft, frameStart); rate = 48000; ++count; }
             if (count != lastCount) { lastCount = count; lastAudio = frameStart; }
             silent = frameStart - lastAudio > 0.2;   // loopback delivers nothing when nothing plays
             const bool wasActive = app.analyzer.active();

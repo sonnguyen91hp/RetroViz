@@ -28,6 +28,11 @@ also turn on **Start with Windows**.
 | 1 to 9 | Show on that monitor (numbers match the **Show on monitor** menu) |
 | C | Next colour palette |
 | P | Peak-hold dots on or off |
+| U | Peak dots fall after the hold, or fly upward and vanish |
+| L | Auto level on or off (full bar height follows the loudest level reached) |
+| H | Compact spectrum (70% height) |
+| T | Rhythm trace in the space above a compact spectrum |
+| A | Analog needle VU meters, or LED bars |
 | V | VU meters on or off |
 | B | 31 or 16 bands |
 | F or F11 | Fullscreen or window |
@@ -43,6 +48,10 @@ also turn on **Start with Windows**.
 | LCD green, Amber (one colour) | A single colour from bottom to top |
 | Fire, Ice | Smooth gradient from bottom to top |
 | Rainbow, Sunset | Each bar gets its own colour, from bass to treble |
+| Japan: Sakura, Asagi and Shu, Ukiyo-e | Traditional Japanese colours: kurenai, momo, sakura, asagi, yamabuki, shu |
+| Space Marine 2: Ultramarines, Imperial gold | Ultramarine blue with gold and red; bronze to gold |
+| Darktide: Hive green, Plague | Sickly hive green, bone and rust; a plague gradient across the bands |
+| Cyberpunk: Night City yellow, Netrunner HUD, Neon | Signature yellow, HUD red, netrunner cyan, neon magenta |
 | Custom | Your own colours from `settings.ini` |
 
 ### Making your own palette
@@ -64,6 +73,18 @@ CustomBlend=0
 
 Example, purple to pink to white, blended: `CustomColours=#7A3DFF, #FF3DC8, #FFFFFF` with `CustomBlend=1`.
 
+## Display options
+
+- **Analog meters (A):** two backlit needle meters with a real VU scale (-20 to +3), a needle
+  that swings with slight overshoot like the mechanical ones, and a PEAK lamp above +2 VU.
+- **Compact spectrum (H) and rhythm trace (T):** the spectrum shrinks to 70% of its height and
+  the space on top shows a heart-monitor style line that sweeps across every 4 seconds. Bass hits
+  make the spikes, and the number on the right is the detected tempo in BPM.
+- **Auto level (L):** the loudest level reached becomes the top of the bars, so loud passages
+  reach full height. It relaxes by a few dB per minute so quieter music fills the display again.
+- **Peak dots (U):** classic hold-then-fall, or hold-then-fly-up.
+- **Demo:** run `RetroViz.exe --demo` to see a built-in test signal without playing music.
+
 ## Settings
 
 `settings.ini` is created next to the exe on first run and saved whenever you change something
@@ -75,11 +96,18 @@ from the keys or menu. Edit it while the app is closed for the finer controls:
 | Bands | 31 | 31 or 16 |
 | MonitorId, MonitorName | empty | The monitor chosen from the menu. Empty means the first secondary monitor |
 | ShowPeaks | 1 | Peak-hold dots on or off |
+| PeakStyle | 0 | 0 dots fall, 1 dots fly up |
+| PeakRiseSpeed | 0.9 | Fly-up speed (full height per second) |
+| AnalogVU | 0 | 1 for analog needle meters |
+| CompactSpectrum | 0 | 1 for a 70% height spectrum |
+| RhythmTrace | 1 | Show the rhythm trace when the spectrum is compact |
+| AutoLevel | 1 | Bars scale to the loudest level reached |
+| AutoLevelDecayDbPerMin | 3 | How fast auto level relaxes for quieter music |
 | ShowVU | 1 | VU meters on or off |
 | Fullscreen | 1 | Start fullscreen |
 | FPS | 60 | Frame cap while music plays |
 | DbFloor | -60 | Level shown as an empty bar (dBFS) |
-| DbCeiling | -6 | Level shown as a full bar (dBFS). Lower it if bars look short |
+| DbCeiling | -6 | Level shown as a full bar (dBFS) when AutoLevel is off |
 | TiltDbPerOctave | 2.0 | Lifts highs and lowers lows so a typical mix looks even |
 | FallSpeed | 1.4 | Bar fall speed (full height per second) |
 | PeakHoldSeconds | 1.5 | How long peak dots hang before dropping |
