@@ -78,8 +78,11 @@ Example, purple to pink to white, blended: `CustomColours=#7A3DFF, #FF3DC8, #FFF
 - **Analog meters (A):** two backlit needle meters with a real VU scale (-20 to +3), a needle
   that swings with slight overshoot like the mechanical ones, and a PEAK lamp above +2 VU.
 - **Compact spectrum (H) and rhythm trace (T):** the spectrum shrinks to 70% of its height and
-  the space on top shows a heart-monitor style line that sweeps across every 4 seconds. Bass hits
-  make the spikes, and the number on the right is the detected tempo in BPM.
+  the space on top shows a monitor-style line that sweeps across every 4 seconds. Every hit in
+  the music (kick, snare, hi-hat, a plucked note) makes the line swing up and then down, bigger
+  for stronger hits. The number on the right is the tempo in BPM, found from the rhythm of the
+  whole spectrum over the last 8 seconds, so it works without heavy bass and follows tempo
+  changes within a few seconds. It shows `--` when there is no steady beat.
 - **Auto level (L):** the loudest level reached becomes the top of the bars, so loud passages
   reach full height. It relaxes by a few dB per minute so quieter music fills the display again.
 - **Peak dots (U):** classic hold-then-fall, or hold-then-fly-up.

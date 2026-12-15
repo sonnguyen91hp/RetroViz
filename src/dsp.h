@@ -34,6 +34,7 @@ public:
     std::vector<float> trace = std::vector<float>(kTrace, 0.f);
     int   traceHead = 0;   // next sample to write; the sweep is drawn left to right
     float bpm = 0;         // 0 = no steady beat found
+    float tempoConfidence() const { return confidence_; }
 
     float autoCeilingDb() const { return maxDb_; }
 
@@ -52,6 +53,13 @@ private:
     bool active_ = true;
     float maxDb_ = -1000.f;
     float needleVel_[2] = {0, 0}, lampTimer_[2] = {0, 0};
-    float traceAcc_ = 0, traceLast_ = 0, bassSlow_ = 0, time_ = 0, lastBeat_ = -10;
-    std::vector<float> intervals_;
+    void estimateTempo();
+    static constexpr float kOnsetRate = 100.f;   // onset envelope sample rate (Hz)
+    static constexpr int   kOnsetLen = 800;      // 8 seconds of history
+    std::vector<float> onsetEnv_ = std::vector<float>(kOnsetLen, 0.f);
+    std::vector<float> prevDb_, tempoHist_;
+    int   onsetHead_ = 0, lowConfidence_ = 0;
+    float onsetAcc_ = 0, tempoTimer_ = 0, lastSound_ = -10, soundStart_ = 0, confidence_ = 0;
+    float fluxPeak_ = 0, fluxMean_ = 0, resPos_ = 0, resVel_ = 0, resPeak_ = 0, resDc_ = 0;
+    float traceAcc_ = 0, traceLast_ = 0, time_ = 0;
 };

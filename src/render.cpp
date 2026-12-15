@@ -362,7 +362,7 @@ void Renderer::lit(float x, float y, float w, float h, UINT32 c) {
 // Heart-monitor sweep: newest sample at the head, an erase gap in front of it, older line dimmer.
 void Renderer::drawTrace(const Analyzer& a, const Layout& L) {
     const int N = Analyzer::kTrace, head = a.traceHead, gapN = N / 30;
-    const float w = L.trX1 - L.trX0, base = L.trY1 - (L.trY1 - L.trY0) * 0.15f, amp = (L.trY1 - L.trY0) * 0.8f;
+    const float w = L.trX1 - L.trX0, base = (L.trY0 + L.trY1) * 0.5f, amp = (L.trY1 - L.trY0) * 0.47f;
     const float lw = std::max(1.5f, L.H * 0.0025f);
     auto pt = [&](int i) { return D2D1::Point2F(L.trX0 + w * i / (N - 1), base - a.trace[i] * amp); };
     for (int pass = 0; pass < 2; ++pass) {

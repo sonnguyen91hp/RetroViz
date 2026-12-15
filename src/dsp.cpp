@@ -57,7 +57,59 @@ Analyzer::Analyzer() {
     configure(31);
 }
 
+// Tempo from the autocorrelation of the last 8 s of onset strength. Peaks at the beat period
+// (and its multiples) show up whatever instrument carries the beat. A comb over 1x/2x/4x the
+// period and a mild preference for 80-160 BPM resolve half/double-time; the shown value is the
+// median of the last few estimates, so it is steady but follows tempo changes within seconds.
+void Analyzer::estimateTempo() {
+    const int N = kOnsetLen;
+    std::vector<float> x(N);
+    float mean = 0.f;
+    for (int i = 0; i < N; ++i) { x[i] = onsetEnv_[(onsetHead_ + i) % N]; mean += x[i]; }
+    mean /= N;
+    for (float& v : x) v -= mean;
+    auto acf = [&](int lag) {
+        float sum = 0.f;
+        for (int i = lag; i < N; ++i) sum += x[i] * x[i - lag];
+        return sum / (N - lag);
+    };
+    const float a0 = acf(0);
+    if (a0 <= 1e-6f) { confidence_ = 0; tempoHist_.clear(); bpm = 0; return; }
+
+    const int minLag = (int)(kOnsetRate * 60.f / 190.f), maxLag = (int)(kOnsetRate * 60.f / 55.f);
+    std::vector<float> r(4 * maxLag + 2, 0.f);
+    for (int l = 1; l < (int)r.size() && l < N / 2; ++l) r[l] = acf(l) / a0;
+
+    int best = 0;
+    float bestScore = -1e9f;
+    for (int l = minLag; l <= maxLag; ++l) {
+        float score = r[l] + 0.5f * r[2 * l] + 0.25f * r[std::min(4 * l, (int)r.size() - 1)];
+        const float bpmHere = 60.f * kOnsetRate / l;
+        const float oct = std::log2(bpmHere / 115.f);
+        score *= std::exp(-0.5f * oct * oct / (0.75f * 0.75f));
+        if (score > bestScore) { bestScore = score; best = l; }
+    }
+    // Parabolic interpolation for a fractional lag, so the BPM isn't stuck to 100 Hz steps.
+    float lag = (float)best;
+    if (best > 1 && best + 1 < (int)r.size()) {
+        const float y0 = r[best - 1], y1 = r[best], y2 = r[best + 1], den = y0 - 2 * y1 + y2;
+        if (std::fabs(den) > 1e-9f) lag += std::clamp(0.5f * (y0 - y2) / den, -0.5f, 0.5f);
+    }
+    confidence_ = r[best];
+    if (confidence_ < 0.3f) {   // no regular pulse (ambient, speech, noise)
+        if (++lowConfidence_ >= 6) { bpm = 0; tempoHist_.clear(); }
+        return;
+    }
+    lowConfidence_ = 0;
+    tempoHist_.push_back(60.f * kOnsetRate / lag);
+    if (tempoHist_.size() > 7) tempoHist_.erase(tempoHist_.begin());
+    std::vector<float> sorted = tempoHist_;
+    std::sort(sorted.begin(), sorted.end());
+    if (sorted.size() >= 3) bpm = sorted[sorted.size() / 2];
+}
+
 void Analyzer::configure(int bandCount) {
+    prevDb_.clear();
     bandIndex_.clear();
     const int step = bandCount == 16 ? 2 : 1;   // 16 bands = every other 1/3-octave centre
     for (int i = 0; i < 31; i += step) bandIndex_.push_back(i);
@@ -187,38 +239,53 @@ void Analyzer::process(const float* l, const float* r, int rate, bool silent, fl
         if (std::fabs(needle[c]) > 0.002f || std::fabs(needleVel_[c]) > 0.01f) moving = true;
     }
 
-    // Rhythm trace: bass hits make spikes on an otherwise calm baseline, like a heartbeat.
+    // ---- Rhythm: onset strength from the whole spectrum (spectral flux) ----
+    // Each band's rise in dB since the last frame, summed over all bands, so hi-hats, snares,
+    // guitars and vocals count as much as kick drums.
     time_ += dt;
-    float bass = 0, all = 0;
-    int nBass = 0;
-    for (int b = 0; b < nb; ++b) {
-        all += target[b];
-        if (kCentre[bandIndex_[b]] <= 125.f) { bass += target[b]; ++nBass; }
-    }
-    bass = nBass ? bass / nBass : 0;
-    all = nb ? all / nb : 0;
-    const float onset = std::max(0.f, bass - bassSlow_);
-    bassSlow_ = approach(bassSlow_, bass, dt, 0.18f);
-    const float v = std::clamp(onset * 3.2f + all * 0.08f, 0.f, 1.f);
-
-    if (onset * 3.2f > 0.35f && time_ - lastBeat_ > 0.28f) {
-        const float gapS = time_ - lastBeat_;
-        if (gapS < 2.f) {
-            intervals_.push_back(gapS);
-            if (intervals_.size() > 8) intervals_.erase(intervals_.begin());
+    float flux = 0.f;
+    if (!silent && (int)prevDb_.size() == nb) {
+        for (int b = 0; b < nb; ++b) {
+            const float lo = s.dbFloor;
+            const float d = std::max(bandDb[b], lo) - std::max(prevDb_[b], lo);
+            if (d > 0) flux += d;
         }
-        lastBeat_ = time_;
+        flux /= nb;
     }
-    if (time_ - lastBeat_ > 3.f) intervals_.clear();
-    bpm = 0;
-    if (intervals_.size() >= 4) {
-        std::vector<float> sorted = intervals_;
-        std::sort(sorted.begin(), sorted.end());
-        float b = 60.f / sorted[sorted.size() / 2];
-        while (b > 180.f) b *= 0.5f;
-        while (b < 60.f) b *= 2.f;
-        bpm = b;
+    prevDb_ = bandDb;
+
+    // Resample the onset strength to a steady 100 Hz envelope for tempo analysis.
+    onsetAcc_ += dt * kOnsetRate;
+    while (onsetAcc_ >= 1.f) {
+        onsetEnv_[onsetHead_] = flux;
+        onsetHead_ = (onsetHead_ + 1) % kOnsetLen;
+        onsetAcc_ -= 1.f;
     }
+    if (!silent) {
+        if (time_ - lastSound_ > 1.f) soundStart_ = time_;   // music (re)started
+        lastSound_ = time_;
+    }
+    if ((tempoTimer_ -= dt) <= 0.f) {
+        tempoTimer_ = 0.5f;
+        if (time_ - soundStart_ > 3.f) estimateTempo();   // wait for a few beats of history
+    }
+    if (time_ - lastSound_ > 3.f) { bpm = 0; tempoHist_.clear(); }
+
+    // ---- Rhythm trace: each hit rings a damped resonator, so the line swings up then down ----
+    // Adaptive gain: the strongest recent hit fills most of the box, quiet songs included.
+    fluxPeak_ = std::max(fluxPeak_ * std::exp(-dt / 6.f), flux);
+    fluxMean_ = approach(fluxMean_, flux, dt, 0.4f);
+    const float drive = fluxPeak_ > 1e-4f ? std::max(0.f, flux - fluxMean_) / fluxPeak_ : 0.f;
+    const float w0 = 2.f * kPi * 6.f, zeta = 0.22f;
+    for (float t = 0; t < dt; t += 0.002f) {
+        const float h = std::min(0.002f, dt - t);
+        resVel_ += (w0 * w0 * (drive * 0.06f - resPos_) - 2.f * zeta * w0 * resVel_) * h;
+        resPos_ += resVel_ * h;
+    }
+    resDc_ = approach(resDc_, resPos_, dt, 0.8f);   // keep the baseline centred
+    const float ac = resPos_ - resDc_;
+    resPeak_ = std::max(resPeak_ * std::exp(-dt / 5.f), std::fabs(ac));
+    const float v = resPeak_ > 1e-6f ? std::clamp(ac / resPeak_ * 0.95f, -1.f, 1.f) : 0.f;
 
     traceAcc_ += dt * kTrace / 4.f;   // one sweep across the display every 4 seconds
     const int steps = (int)traceAcc_;
