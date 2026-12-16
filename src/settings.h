@@ -14,6 +14,10 @@ struct Settings {
     bool  compact     = false;  // spectrum at 70% height
     bool  trace       = true;   // rhythm trace in the space a compact spectrum frees up
     bool  autoLevel   = true;   // full bar height follows the loudest level reached
+    int   view        = 0;      // 0 normal spectrum, 1 road (lanes across), 2 road (bass near, treble far)
+    int   marquee     = 2;      // now-playing display: 0 off, 1 above the spectrum, 2 at the bottom
+    int   meterBallistics = 0;  // analog needles: 0 peak power (fast), 1 classic VU (~300 ms)
+    float marqueeSpeed = 30.f;  // now-playing scroll speed, dot columns per second
     bool  fullscreen  = true;
     int   fps         = 60;     // frame cap while music plays
     float dbFloor     = -60.f;  // band level shown as an empty bar

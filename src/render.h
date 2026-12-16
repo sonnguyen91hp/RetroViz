@@ -2,13 +2,15 @@
 #include <windows.h>
 #include <d2d1.h>
 #include <dwrite.h>
+#include <string>
+#include <vector>
 #include "com.h"
 #include "dsp.h"
 #include "palette.h"
-#include <vector>
 
-// Draws the LED display with Direct2D. The unlit "ghost" grid and labels are
-// pre-rendered into a bitmap, so each frame only draws the lit segments.
+// Draws the display with Direct2D. Everything that does not move (unlit segments, labels,
+// meter faces, the dot-matrix grid) is pre-rendered into a bitmap, so each frame only draws
+// what is lit. Road-mode segments are pre-tessellated meshes for the same reason.
 class Renderer {
 public:
     bool init(HWND hwnd);
@@ -16,42 +18,88 @@ public:
     void invalidateBackground() { bgValid_ = false; }
     void draw(const Analyzer& a, const Settings& s);
 
+    // Text for the scrolling dot-matrix display; empty shows a blank panel.
+    void setMarqueeText(const std::wstring& text);
+    bool marqueeScrolling() const { return mqScroll_; }
+
 private:
-    struct Meter { float x, y, w, h, cx, cy, R, clipBot; };
+    struct Meter { float x, y, w, h; };   // analog meter window
+    struct Quad { D2D1_POINT_2F p[4]; };
     struct Layout {
-        float W, H, pad, fs, lab;
+        float W, H, pad, fs, lab, gapS;
         float specTop, specBot, bw, gap, rowH;
         int rows;
         float vuX, vuW, vuY, vuRowH, segW;
         int segs;
         bool showTrace;
         float trX0, trX1, trY0, trY1;   // rhythm trace box
+        bool analog;
         Meter meter[2];
+        bool road;
+        int roadRows, roadSegs;         // A: rows along depth; B: segments across each lane
+        float roadTopHalf, centreGap;
+        bool showMarquee;
+        float mqX0, mqY0, mqPitch;
+        int mqCols;
     };
 
     bool createTarget();
     void buildBackground(const Analyzer& a, const Settings& s);
     Layout layout(const Analyzer& a, const Settings& s) const;
+    unsigned bgKey(const Analyzer& a, const Settings& s) const;
+
     void text(ID2D1RenderTarget* rt, const wchar_t* str, float x, float y, float w, DWRITE_TEXT_ALIGNMENT align);
     void textF(ID2D1RenderTarget* rt, IDWriteTextFormat* f, const wchar_t* str, float x, float y, float w, float h,
                DWRITE_TEXT_ALIGNMENT align);
     void lit(float x, float y, float w, float h, UINT32 rgb);
-    void meterFace(ID2D1RenderTarget* t, const Meter& m, int ch);
-    void drawTrace(const Analyzer& a, const Layout& L);
+
+    // Road mode
+    float roadY(const Layout& L, float t) const;             // depth 0 (near) .. 1 (far) -> screen y
+    float roadEdge(const Layout& L, float y) const;          // left road edge x at screen y
+    float laneX(const Layout& L, float y, float frac, int ch) const;   // 0 = road edge .. 1 = centre line
+    Quad roadCell(const Layout& L, int ch, float f0, float f1, float t0, float t1) const;
+    Quad vuSlat(const Layout& L, int ch, int i, int n) const;
+    void fillQuad(ID2D1RenderTarget* t, const Quad& q);
+    bool makeMesh(const Quad& q, Com<ID2D1Mesh>& out);
+    void buildRoadMeshes(const Layout& L, const Analyzer& a, int view);
+    void drawRoad(const Analyzer& a, const Settings& s, const Layout& L);
+    void drawDashes(ID2D1RenderTarget* t, const Layout& L, float phase);
+
+    // Analog meters
+    float meterX(const Meter& m, float pos) const;
+    void meterFace(ID2D1RenderTarget* t, const Meter& m, int ch, bool peakStyle);
     void drawNeedles(const Analyzer& a, const Layout& L);
-    unsigned bgKey(const Analyzer& a, const Settings& s) const;
+
+    void drawTrace(const Analyzer& a, const Layout& L);
+    void drawMarquee(const Layout& L, float dt);
 
     HWND hwnd_ = nullptr;
     Com<ID2D1Factory> factory_;
     Com<IDWriteFactory> dwrite_;
     Com<ID2D1HwndRenderTarget> rt_;
     Com<ID2D1SolidColorBrush> brush_;
-    Com<IDWriteTextFormat> font_, meterFont_, vuFont_, bpmFont_;
+    Com<IDWriteTextFormat> font_, meterFont_, meterTitle_, bpmFont_;
     Com<ID2D1Bitmap> bg_;
     bool bgValid_ = false;
     unsigned bgKey_ = ~0u;
-    UINT32 traceColour_ = 0x3DFF6E;
-    std::vector<UINT32> rowColour_, bandColour_, vuColour_;   // per-segment colours from the palette
+    UINT32 traceColour_ = 0x3DFF6E, lampColour_ = 0xFFB020;
+    std::vector<UINT32> rowColour_, bandColour_, vuColour_;
     bool byFrequency_ = false;
     float fontSize_ = 0;
+
+    struct Seg { Com<ID2D1Mesh> body, glow; };
+    std::vector<Seg> roadSegs_;   // [ch][band][cell]
+    std::vector<Seg> vuSlats_;    // [ch][slat]
+    int vuSlatCount_ = 20;
+
+    std::wstring mqText_;
+    std::vector<unsigned char> mqMask_;   // kMqRows x mqW_, 1 = lit dot
+    int mqW_ = 0;
+    float mqOffset_ = 0;
+    bool mqScroll_ = false;
+    float marqueeSpeed_ = 30.f;
+    float marginScale_ = 1.2f;   // road VU wedge distance from the road edge, in font heights
+    float capGap_ = 4.f;
+    static constexpr int kMqRows = 14;
+    LARGE_INTEGER lastFrame_{};
 };

@@ -13,6 +13,7 @@
 
 #include "audio.h"
 #include "dsp.h"
+#include "nowplaying.h"
 #include "palette.h"
 #include "render.h"
 #include "settings.h"
@@ -29,6 +30,9 @@ enum Cmd : UINT {
     CMD_PALETTE0 = 100,   // +palette index
     CMD_BANDS31 = 200, CMD_BANDS16, CMD_VU, CMD_PEAKS, CMD_PEAKFALL, CMD_PEAKFLY, CMD_ANALOG,
     CMD_COMPACT, CMD_TRACE, CMD_AUTOLEVEL, CMD_FULLSCREEN, CMD_AUTOSTART, CMD_RELOAD, CMD_SHOWHIDE, CMD_EXIT,
+    CMD_VIEW0 = 250,      // +view (normal, road A, road B)
+    CMD_MARQUEE0 = 260,   // +now-playing position (off, top, bottom)
+    CMD_BALLISTICS0 = 270,   // +analog needle ballistics (peak, VU)
     CMD_MONITOR0 = 300,   // +monitor index
 };
 
@@ -40,6 +44,7 @@ struct App {
     Renderer renderer;
     Analyzer analyzer;
     LoopbackCapture capture;
+    NowPlaying nowPlaying;
     bool visible = true;
     bool dirty = true;        // something changed that needs a redraw even when silent
     DWORD lastMouseMove = 0;
@@ -258,8 +263,23 @@ void showMenu() {
     AppendMenuW(bands, MF_STRING | (app.cfg.bands == 31 ? MF_CHECKED : 0), CMD_BANDS31, L"31 bands (1/3 octave)");
     AppendMenuW(bands, MF_STRING | (app.cfg.bands == 16 ? MF_CHECKED : 0), CMD_BANDS16, L"16 bands (2/3 octave)");
 
+    HMENU views = CreatePopupMenu();
+    const wchar_t* viewNames[] = {L"Normal spectrum", L"Road A: bands across each lane", L"Road B: bass near, treble far"};
+    for (int i = 0; i < 3; ++i)
+        AppendMenuW(views, MF_STRING | (app.cfg.view == i ? MF_CHECKED : 0), CMD_VIEW0 + i, viewNames[i]);
+    HMENU marquee = CreatePopupMenu();
+    const wchar_t* mqNames[] = {L"Off", L"Above the spectrum", L"At the bottom"};
+    for (int i = 0; i < 3; ++i)
+        AppendMenuW(marquee, MF_STRING | (app.cfg.marquee == i ? MF_CHECKED : 0), CMD_MARQUEE0 + i, mqNames[i]);
+    HMENU needles = CreatePopupMenu();
+    AppendMenuW(needles, MF_STRING | (app.cfg.meterBallistics == 0 ? MF_CHECKED : 0), CMD_BALLISTICS0,
+                L"Peak power (fast up, slow fall)\tK");
+    AppendMenuW(needles, MF_STRING | (app.cfg.meterBallistics == 1 ? MF_CHECKED : 0), CMD_BALLISTICS0 + 1,
+                L"Classic VU (smooth)\tK");
+
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(screens), L"Show on monitor");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(views), L"View\tR");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(colours), L"Colour palette\tC");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(bands), L"Bands\tB");
@@ -271,16 +291,18 @@ void showMenu() {
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(peaks), L"Peak dots");
     AppendMenuW(m, MF_STRING | (app.cfg.autoLevel ? MF_CHECKED : 0), CMD_AUTOLEVEL, L"Auto level (bars reach the top)\tL");
     AppendMenuW(m, MF_STRING | (app.cfg.compact ? MF_CHECKED : 0), CMD_COMPACT, L"Compact spectrum (70% height)\tH");
-    AppendMenuW(m, MF_STRING | (app.cfg.trace ? MF_CHECKED : 0) | (app.cfg.compact ? 0 : MF_GRAYED), CMD_TRACE,
+    AppendMenuW(m, MF_STRING | (app.cfg.trace ? MF_CHECKED : 0) | (app.cfg.compact || app.cfg.view ? 0 : MF_GRAYED), CMD_TRACE,
                 L"Rhythm trace above spectrum\tT");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(marquee), L"Now playing display\tN");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | (app.cfg.showVu ? MF_CHECKED : 0), CMD_VU, L"VU meters\tV");
     AppendMenuW(m, MF_STRING | (app.cfg.analogVu ? MF_CHECKED : 0) | (app.cfg.showVu ? 0 : MF_GRAYED), CMD_ANALOG,
                 L"Analog needle meters\tA");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(needles), L"Needle movement");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | (app.cfg.fullscreen ? MF_CHECKED : 0), CMD_FULLSCREEN, L"Fullscreen\tF");
     AppendMenuW(m, MF_STRING | (autostartEnabled() ? MF_CHECKED : 0), CMD_AUTOSTART, L"Start with Windows");
-    AppendMenuW(m, MF_STRING, CMD_RELOAD, L"Reload settings.ini\tR");
+    AppendMenuW(m, MF_STRING, CMD_RELOAD, L"Reload settings.ini\tCtrl+R");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, CMD_SHOWHIDE, app.visible ? L"Hide to tray\tEsc" : L"Show");
     AppendMenuW(m, MF_STRING, CMD_EXIT, L"Exit");
@@ -296,6 +318,9 @@ void showMenu() {
 void command(UINT id) {
     Settings& c = app.cfg;
     if (id >= CMD_PALETTE0 && id < CMD_PALETTE0 + (UINT)paletteCount()) c.palette = (int)(id - CMD_PALETTE0);
+    else if (id >= CMD_VIEW0 && id < CMD_VIEW0 + 3) c.view = (int)(id - CMD_VIEW0);
+    else if (id >= CMD_MARQUEE0 && id < CMD_MARQUEE0 + 3) c.marquee = (int)(id - CMD_MARQUEE0);
+    else if (id >= CMD_BALLISTICS0 && id < CMD_BALLISTICS0 + 2) c.meterBallistics = (int)(id - CMD_BALLISTICS0);
     else if (id >= CMD_MONITOR0 && id < CMD_MONITOR0 + 50) {
         const auto mons = monitors();
         const size_t i = id - CMD_MONITOR0;
@@ -313,7 +338,8 @@ void command(UINT id) {
         case CMD_ANALOG: c.analogVu = !c.analogVu; c.showVu = true; break;
         case CMD_COMPACT: c.compact = !c.compact; break;
         case CMD_TRACE:
-            if (!c.compact) { c.compact = true; c.trace = true; }   // the trace lives in the compact layout's top band
+            if (c.view != 0) c.trace = !c.trace;   // road view: the trace sits above the road
+            else if (!c.compact) { c.compact = true; c.trace = true; }   // the trace lives in the compact layout's top band
             else c.trace = !c.trace;
             break;
         case CMD_AUTOLEVEL: c.autoLevel = !c.autoLevel; break;
@@ -364,7 +390,12 @@ LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 case 'H': command(CMD_COMPACT); break;
                 case 'T': command(CMD_TRACE); break;
                 case 'L': command(CMD_AUTOLEVEL); break;
-                case 'R': command(CMD_RELOAD); break;
+                case 'R':
+                    if (GetKeyState(VK_CONTROL) < 0) command(CMD_RELOAD);
+                    else command(CMD_VIEW0 + (UINT)((app.cfg.view + 1) % 3));
+                    break;
+                case 'N': command(CMD_MARQUEE0 + (UINT)((app.cfg.marquee + 1) % 3)); break;
+                case 'K': command(CMD_BALLISTICS0 + (UINT)(1 - app.cfg.meterBallistics)); break;
                 case 'B': command(app.cfg.bands == 31 ? CMD_BANDS16 : CMD_BANDS31); break;
                 case 'V': command(CMD_VU); break;
                 case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
@@ -484,10 +515,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
         return 1;
     }
     if (!demo) app.capture.start();
+    app.nowPlaying.start();
 
     std::vector<float> l(Analyzer::kFft), r(Analyzer::kFft);
     uint64_t lastCount = 0;
-    double lastAudio = 0, last = now();
+    double lastAudio = 0, last = now(), lastTitle = -10;
     bool running = true;
 
     while (running) {
@@ -512,21 +544,28 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
             silent = frameStart - lastAudio > 0.2;   // loopback delivers nothing when nothing plays
             const bool wasActive = app.analyzer.active();
             app.analyzer.process(l.data(), r.data(), rate, silent, dt, app.cfg);
-            // Once everything has settled to zero, stop drawing until audio returns.
-            if (app.analyzer.active() || wasActive || app.dirty) {
+            if (frameStart - lastTitle > 0.5) {
+                lastTitle = frameStart;
+                app.renderer.setMarqueeText(app.cfg.marquee ? app.nowPlaying.text() : std::wstring());
+                app.dirty = true;   // cheap: a redraw at most twice a second
+            }
+            // Once everything has settled to zero, stop drawing until audio returns
+            // (the now-playing text keeps scrolling at a lower rate).
+            if (app.analyzer.active() || wasActive || app.dirty || app.renderer.marqueeScrolling()) {
                 app.renderer.draw(app.analyzer, app.cfg);
                 app.dirty = false;
             }
         }
 
         // Full frame rate while music plays; a few checks per second when idle or hidden.
-        const double fps = !app.visible ? 4.0 : !app.analyzer.active() ? 10.0 : app.cfg.fps;
+        const double fps = !app.visible ? 4.0 : app.analyzer.active() ? app.cfg.fps : app.renderer.marqueeScrolling() ? 30.0 : 10.0;
         const double wait = frameStart + 1.0 / fps - now();
         if (wait > 0)
             MsgWaitForMultipleObjectsEx(0, nullptr, (DWORD)(wait * 1000.0), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     }
 
     app.capture.stop();
+    app.nowPlaying.stop();
     timeEndPeriod(1);
     CoUninitialize();
     if (mutex) CloseHandle(mutex);

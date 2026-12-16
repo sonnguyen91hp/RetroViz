@@ -24,9 +24,9 @@ float approach(float cur, float target, float dt, float tau) {
 
 }  // namespace
 
-float Analyzer::needlePosition(float db) {
-    // A real VU meter's scale is linear in voltage: +3 VU at full deflection.
-    return std::pow(10.f, db / 20.f) / std::pow(10.f, 3.f / 20.f);
+float Analyzer::meterPosition(float db) {
+    // Peak-power meter face: -60..0 dB over the first 80%, 0..+6 dB spread over the last 20%.
+    return db <= 0.f ? 0.8f * (db + 60.f) / 60.f : 0.8f + 0.2f * db / 6.f;
 }
 
 float Analyzer::vuPosition(float db) {
@@ -116,6 +116,11 @@ void Analyzer::configure(int bandCount) {
     level.assign(bandIndex_.size(), 0.f);
     peak.assign(bandIndex_.size(), 0.f);
     peakTimer_.assign(bandIndex_.size(), 0.f);
+    for (int c = 0; c < 2; ++c) {
+        chLevel[c].assign(bandIndex_.size(), 0.f);
+        chPeak[c].assign(bandIndex_.size(), 0.f);
+        chTimer_[c].assign(bandIndex_.size(), 0.f);
+    }
     active_ = true;
 }
 
@@ -141,70 +146,99 @@ void Analyzer::process(const float* l, const float* r, int rate, bool silent, fl
     std::vector<float> target(nb, 0.f), bandDb(nb, -200.f);
     float rms[2] = {0.f, 0.f};
 
-    if (!silent && rate > 0) {
-        for (int i = 0; i < kFft; ++i) buf_[i] = {0.5f * (l[i] + r[i]) * window_[i], 0.f};
-        fft();
+    std::vector<float> chDb[2] = {std::vector<float>(nb, -200.f), std::vector<float>(nb, -200.f)};
+    std::vector<float> chTarget[2] = {std::vector<float>(nb, 0.f), std::vector<float>(nb, 0.f)};
+    float peakAbs[2] = {0.f, 0.f};
 
+    if (!silent && rate > 0) {
         const float binHz = (float)rate / kFft;
         const int maxBin = kFft / 2 - 1;
         const float halfStep = std::pow(2.f, (bandIndex_.size() == 16 ? 1.f / 3.f : 1.f / 6.f));
         // Hann: coherent gain 0.5, noise bandwidth 1.5 bins. Converts summed power to sine amplitude.
         const float ampScale = 4.f / kFft / std::sqrt(1.5f);
+        std::vector<float> power[2] = {std::vector<float>(nb), std::vector<float>(nb)};
 
-        for (int b = 0; b < nb; ++b) {
-            const float fc = kCentre[bandIndex_[b]];
-            const float fLo = fc / halfStep, fHi = std::min(fc * halfStep, rate * 0.5f);
-            int kLo = std::max(1, (int)std::ceil(fLo / binHz));
-            int kHi = std::min(maxBin, (int)std::floor(fHi / binHz));
-            float power = 0.f;
-            if (kLo <= kHi) {
-                for (int k = kLo; k <= kHi; ++k) power += std::norm(buf_[k]);
-            } else {
-                // Narrow low band with no bin inside it: interpolate at the centre frequency.
-                float x = fc / binHz;
-                int k0 = std::clamp((int)x, 1, maxBin - 1);
-                float t = x - k0;
-                power = (1 - t) * std::norm(buf_[k0]) + t * std::norm(buf_[k0 + 1]);
+        for (int c = 0; c < 2; ++c) {
+            const float* x = c ? r : l;
+            for (int i = 0; i < kFft; ++i) buf_[i] = {x[i] * window_[i], 0.f};
+            fft();
+            for (int b = 0; b < nb; ++b) {
+                const float fc = kCentre[bandIndex_[b]];
+                const float fLo = fc / halfStep, fHi = std::min(fc * halfStep, rate * 0.5f);
+                int kLo = std::max(1, (int)std::ceil(fLo / binHz));
+                int kHi = std::min(maxBin, (int)std::floor(fHi / binHz));
+                float pw = 0.f;
+                if (kLo <= kHi) {
+                    for (int k = kLo; k <= kHi; ++k) pw += std::norm(buf_[k]);
+                } else {
+                    // Narrow low band with no bin inside it: interpolate at the centre frequency.
+                    float xx = fc / binHz;
+                    int k0 = std::clamp((int)xx, 1, maxBin - 1);
+                    float t = xx - k0;
+                    pw = (1 - t) * std::norm(buf_[k0]) + t * std::norm(buf_[k0 + 1]);
+                }
+                power[c][b] = pw;
             }
-            float db = 20.f * std::log10(std::sqrt(power) * ampScale + 1e-9f);
-            bandDb[b] = db + s.tilt * std::log2(fc / 1000.f);
+        }
+        auto toDb = [&](float pw, int b) {
+            const float fc = kCentre[bandIndex_[b]];
+            return 20.f * std::log10(std::sqrt(pw) * ampScale + 1e-9f) + s.tilt * std::log2(fc / 1000.f);
+        };
+        for (int b = 0; b < nb; ++b) {
+            bandDb[b] = toDb(0.5f * (power[0][b] + power[1][b]), b);   // mono = average power
+            chDb[0][b] = toDb(power[0][b], b);
+            chDb[1][b] = toDb(power[1][b], b);
         }
 
         // Auto level: the loudest band ever reached becomes full height. It relaxes slowly
         // (a few dB per minute) so a quieter album still fills the display after a while.
-        const float frameMax = *std::max_element(bandDb.begin(), bandDb.end());
+        const float frameMax = std::max(*std::max_element(chDb[0].begin(), chDb[0].end()),
+                                        *std::max_element(chDb[1].begin(), chDb[1].end()));
         const float minCeil = s.dbFloor + 24.f;
         if (maxDb_ < minCeil) maxDb_ = minCeil;
         if (frameMax > maxDb_) maxDb_ = frameMax;
         else maxDb_ = std::max(minCeil, maxDb_ - s.autoLevelDecay / 60.f * dt);
         const float ceiling = s.autoLevel ? maxDb_ : s.dbCeiling;
-        for (int b = 0; b < nb; ++b)
-            target[b] = std::clamp((bandDb[b] - s.dbFloor) / (ceiling - s.dbFloor), 0.f, 1.f);
+        auto norm = [&](float db) { return std::clamp((db - s.dbFloor) / (ceiling - s.dbFloor), 0.f, 1.f); };
+        for (int b = 0; b < nb; ++b) {
+            target[b] = norm(bandDb[b]);
+            chTarget[0][b] = norm(chDb[0][b]);
+            chTarget[1][b] = norm(chDb[1][b]);
+        }
 
         const int vuN = 2048;
         for (int i = kFft - vuN; i < kFft; ++i) { rms[0] += l[i] * l[i]; rms[1] += r[i] * r[i]; }
         rms[0] = std::sqrt(rms[0] / vuN);
         rms[1] = std::sqrt(rms[1] / vuN);
+        for (int i = kFft - 1024; i < kFft; ++i) {
+            peakAbs[0] = std::max(peakAbs[0], std::fabs(l[i]));
+            peakAbs[1] = std::max(peakAbs[1], std::fabs(r[i]));
+        }
     }
 
     bool moving = false;
-    for (int b = 0; b < nb; ++b) {
-        // Classic LED analyzer ballistics: near-instant rise, steady fall.
-        if (target[b] > level[b]) level[b] += (target[b] - level[b]) * std::min(1.f, dt * 40.f);
-        else level[b] = std::max(target[b], level[b] - s.fallSpeed * dt);
+    auto bars = [&](std::vector<float>& lv, std::vector<float>& pk, std::vector<float>& tm,
+                    const std::vector<float>& tg) {
+        for (int b = 0; b < nb; ++b) {
+            // Classic LED analyzer ballistics: near-instant rise, steady fall.
+            if (tg[b] > lv[b]) lv[b] += (tg[b] - lv[b]) * std::min(1.f, dt * 40.f);
+            else lv[b] = std::max(tg[b], lv[b] - s.fallSpeed * dt);
 
-        if (level[b] >= peak[b]) { peak[b] = level[b]; peakTimer_[b] = s.peakHold; }
-        else if ((peakTimer_[b] -= dt) < 0.f) {
-            if (s.peakStyle == 1) {   // fly up and off the top, then start again from the bar
-                peak[b] += s.peakRise * dt;
-                if (peak[b] > 1.05f) { peak[b] = level[b]; peakTimer_[b] = s.peakHold; }
-            } else {
-                peak[b] = std::max(level[b], peak[b] - s.peakFall * dt);
+            if (lv[b] >= pk[b]) { pk[b] = lv[b]; tm[b] = s.peakHold; }
+            else if ((tm[b] -= dt) < 0.f) {
+                if (s.peakStyle == 1) {   // fly up and off the top, then start again from the bar
+                    pk[b] += s.peakRise * dt;
+                    if (pk[b] > 1.05f) { pk[b] = lv[b]; tm[b] = s.peakHold; }
+                } else {
+                    pk[b] = std::max(lv[b], pk[b] - s.peakFall * dt);
+                }
             }
+            if (lv[b] > 0.001f || (pk[b] > 0.001f && pk[b] <= 1.f)) moving = true;
         }
-
-        if (level[b] > 0.001f || peak[b] > 0.001f) moving = true;
-    }
+    };
+    bars(level, peak, peakTimer_, target);
+    bars(chLevel[0], chPeak[0], chTimer_[0], chTarget[0]);
+    bars(chLevel[1], chPeak[1], chTimer_[1], chTarget[1]);
 
     for (int c = 0; c < 2; ++c) {
         // VU ballistics: ~300 ms to reach 99% of a step.
@@ -222,22 +256,36 @@ void Analyzer::process(const float* l, const float* r, int rate, bool silent, fl
         }
         if (vu[c] > 0.001f || (vuPeak[c] > 0.001f && vuPeak[c] <= 1.f)) moving = true;
 
-        // Analog needle: a damped spring (slight overshoot, ~300 ms to settle) chasing the RMS level.
-        const float rmsDb = 20.f * std::log10(rms[c] + 1e-9f) - s.vuRefDbfs;
-        const float tgt = std::min(1.12f, needlePosition(rmsDb));
-        const float wn = 17.f, zeta = 0.72f;
-        for (float t = 0; t < dt; t += 0.004f) {
-            const float h = std::min(0.004f, dt - t);
+        // Analog meter, -60..+6 dB face. Peak style: reads sample peaks (0 dBFS = +3),
+        // jumps up in ~10 ms and falls back ~20 dB/s. VU style: RMS, ~300 ms, 0 VU at VuZeroAtDbfs.
+        const bool peakStyle = s.meterBallistics == 0;
+        const float inDb = peakStyle ? 20.f * std::log10(peakAbs[c] + 1e-9f) + 3.f
+                                     : 20.f * std::log10(rms[c] + 1e-9f) - s.vuRefDbfs;
+        if (peakStyle) {
+            if (inDb > meterDb_[c]) meterDb_[c] = approach(meterDb_[c], inDb, dt, 0.01f);
+            else meterDb_[c] = std::max(inDb, meterDb_[c] - 20.f * dt);
+        } else {
+            meterDb_[c] = inDb;
+        }
+        meterDb_[c] = std::max(meterDb_[c], -70.f);
+        const float tgt = meterPosition(meterDb_[c]);
+        // The needle itself is a damped spring, so it overshoots a little like a real movement.
+        const float wn = peakStyle ? 34.f : 17.f, zeta = peakStyle ? 0.6f : 0.72f;
+        for (float t = 0; t < dt; t += 0.003f) {
+            const float h = std::min(0.003f, dt - t);
             needleVel_[c] += (wn * wn * (tgt - needle[c]) - 2.f * zeta * wn * needleVel_[c]) * h;
             needle[c] += needleVel_[c] * h;
-            if (needle[c] < -0.015f) { needle[c] = -0.015f; needleVel_[c] = 0; }   // end stops
-            if (needle[c] > 1.08f) { needle[c] = 1.08f; needleVel_[c] = 0; }
+            if (needle[c] < -0.02f) { needle[c] = -0.02f; needleVel_[c] = 0; }   // end stops
+            if (needle[c] > 1.04f) { needle[c] = 1.04f; needleVel_[c] = 0; }
         }
-        if (rmsDb > 2.f) lampTimer_[c] = 0.35f;
+        if (inDb > 3.f) lampTimer_[c] = 0.35f;
         lampTimer_[c] -= dt;
         peakLamp[c] = lampTimer_[c] > 0;
-        if (std::fabs(needle[c]) > 0.002f || std::fabs(needleVel_[c]) > 0.01f) moving = true;
+        if (needle[c] > 0.002f || std::fabs(needleVel_[c]) > 0.01f) moving = true;
     }
+
+    // Road paint: one dash passes per beat (100 BPM pace when no beat is found).
+    if (!silent) dashPhase = std::fmod(dashPhase + dt * (bpm > 0 ? bpm : 100.f) / 60.f, 1.f);
 
     // ---- Rhythm: onset strength from the whole spectrum (spectral flux) ----
     // Each band's rise in dB since the last frame, summed over all bands, so hi-hats, snares,

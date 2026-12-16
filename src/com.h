@@ -9,6 +9,8 @@ public:
     ~Com() { reset(); }
     Com(const Com&) = delete;
     Com& operator=(const Com&) = delete;
+    Com(Com&& o) noexcept : p_(o.p_) { o.p_ = nullptr; }
+    Com& operator=(Com&& o) noexcept { if (this != &o) { reset(); p_ = o.p_; o.p_ = nullptr; } return *this; }
 
     T*  get() const { return p_; }
     T*  operator->() const { return p_; }

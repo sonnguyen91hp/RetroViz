@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <cwchar>
 #include <cstdlib>
+#include <algorithm>
 
 static const wchar_t* kSec = L"RetroViz";
 
@@ -57,6 +58,10 @@ void Settings::load() {
     compact     = readInt(ini, L"CompactSpectrum", compact) != 0;
     trace       = readInt(ini, L"RhythmTrace", trace) != 0;
     autoLevel   = readInt(ini, L"AutoLevel", autoLevel) != 0;
+    view        = std::clamp(readInt(ini, L"View", view), 0, 2);
+    marquee     = std::clamp(readInt(ini, L"NowPlaying", marquee), 0, 2);
+    meterBallistics = readInt(ini, L"MeterBallistics", meterBallistics) == 1 ? 1 : 0;
+    marqueeSpeed = readFloat(ini, L"NowPlayingSpeed", marqueeSpeed);
     peakRise    = readFloat(ini, L"PeakRiseSpeed", peakRise);
     autoLevelDecay = readFloat(ini, L"AutoLevelDecayDbPerMin", autoLevelDecay);
     fullscreen  = readInt(ini, L"Fullscreen", fullscreen) != 0;
@@ -92,6 +97,10 @@ void Settings::save() const {
     writeNum(ini, L"CompactSpectrum", L"%.0f", compact ? 1 : 0);
     writeNum(ini, L"RhythmTrace", L"%.0f", trace ? 1 : 0);
     writeNum(ini, L"AutoLevel", L"%.0f", autoLevel ? 1 : 0);
+    writeNum(ini, L"View", L"%.0f", view);
+    writeNum(ini, L"NowPlaying", L"%.0f", marquee);
+    writeNum(ini, L"MeterBallistics", L"%.0f", meterBallistics);
+    writeNum(ini, L"NowPlayingSpeed", L"%.1f", marqueeSpeed);
     writeNum(ini, L"PeakRiseSpeed", L"%.2f", peakRise);
     writeNum(ini, L"AutoLevelDecayDbPerMin", L"%.1f", autoLevelDecay);
     writeNum(ini, L"Fullscreen", L"%.0f", fullscreen ? 1 : 0);

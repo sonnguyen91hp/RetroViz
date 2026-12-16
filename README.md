@@ -31,12 +31,15 @@ also turn on **Start with Windows**.
 | U | Peak dots fall after the hold, or fly upward and vanish |
 | L | Auto level on or off (full bar height follows the loudest level reached) |
 | H | Compact spectrum (70% height) |
-| T | Rhythm trace in the space above a compact spectrum |
+| T | Rhythm trace in the space above a compact spectrum or the road |
+| R | Next view: normal spectrum, road A, road B |
+| N | Now-playing display: off, above the spectrum, at the bottom |
+| K | Analog needles: peak power (fast) or classic VU (smooth) |
 | A | Analog needle VU meters, or LED bars |
 | V | VU meters on or off |
 | B | 31 or 16 bands |
 | F or F11 | Fullscreen or window |
-| R | Reload `settings.ini` after editing it |
+| Ctrl+R | Reload `settings.ini` after editing it |
 | Esc | Hide to tray (click the tray icon to bring it back) |
 
 ## Colour palettes
@@ -75,8 +78,7 @@ Example, purple to pink to white, blended: `CustomColours=#7A3DFF, #FF3DC8, #FFF
 
 ## Display options
 
-- **Analog meters (A):** two backlit needle meters with a real VU scale (-20 to +3), a needle
-  that swings with slight overshoot like the mechanical ones, and a PEAK lamp above +2 VU.
+- **Analog meters (A):** see the section below.
 - **Compact spectrum (H) and rhythm trace (T):** the spectrum shrinks to 70% of its height and
   the space on top shows a monitor-style line that sweeps across every 4 seconds. Every hit in
   the music (kick, snare, hi-hat, a plucked note) makes the line swing up and then down, bigger
@@ -87,6 +89,21 @@ Example, purple to pink to white, blended: `CustomColours=#7A3DFF, #FF3DC8, #FFF
   reach full height. It relaxes by a few dB per minute so quieter music fills the display again.
 - **Peak dots (U):** classic hold-then-fall, or hold-then-fly-up.
 - **Demo:** run `RetroViz.exe --demo` to see a built-in test signal without playing music.
+
+## Road view (R)
+
+The spectrum becomes a road running away from you. The left lane is the left channel and the right lane the right channel. The VU meters are LED wedges in the two triangles beside the far end of the road, and the rhythm trace stays above it.
+
+- **Road A:** each lane holds the bands side by side, bass at the outer edge and treble at the centre line. Bars grow away from you.
+- **Road B:** bass is nearest and treble farthest. Each band is a strip across its lane that lights from the road edge toward the centre line. The centre-line paint moves toward you, one dash per beat.
+
+## Now playing (N)
+
+A scrolling dot-matrix line shows what is playing: the media session Windows knows about (Spotify, YouTube in a browser and most players show artist and title), plus the title of a fullscreen game or app in front. Short text stays still and centred; long text scrolls.
+
+## Analog meters (A)
+
+Two wide backlit meters, one per channel, across the whole screen. The scale is a straight line with ticks pointing at the needle pivot: dB from −60 to +6 below the line (red from 0), watts above it. The watts scale is decoration and assumes 0 dB = 100 W into 4 ohms; RetroViz can't know your amplifier's power. The backlight follows the colour palette.
 
 ## Settings
 
@@ -102,6 +119,10 @@ from the keys or menu. Edit it while the app is closed for the finer controls:
 | PeakStyle | 0 | 0 dots fall, 1 dots fly up |
 | PeakRiseSpeed | 0.9 | Fly-up speed (full height per second) |
 | AnalogVU | 0 | 1 for analog needle meters |
+| MeterBallistics | 0 | Analog needles: 0 peak power, 1 classic VU |
+| View | 0 | 0 normal spectrum, 1 road A, 2 road B |
+| NowPlaying | 2 | Now-playing display: 0 off, 1 above the spectrum, 2 at the bottom |
+| NowPlayingSpeed | 30 | Scroll speed in dot columns per second |
 | CompactSpectrum | 0 | 1 for a 70% height spectrum |
 | RhythmTrace | 1 | Show the rhythm trace when the spectrum is compact |
 | AutoLevel | 1 | Bars scale to the loudest level reached |

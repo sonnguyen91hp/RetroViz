@@ -21,13 +21,15 @@ public:
     int bandCount() const { return (int)level.size(); }
     const wchar_t* bandLabel(int i) const;
 
-    std::vector<float> level, peak;
+    std::vector<float> level, peak;               // mono (normal mode)
+    std::vector<float> chLevel[2], chPeak[2];     // left and right channel (road mode)
+    float dashPhase = 0;                          // road centre-line animation, 0..1 per dash
     float vu[2] = {0, 0}, vuPeak[2] = {0, 0};
 
-    // Analog meter: needle position 0..1 on a real VU scale (1 = +3 VU), with mechanical overshoot.
+    // Analog meter: needle position 0..1 on the -60..+6 dB face, with mechanical overshoot.
     float needle[2] = {0, 0};
     bool  peakLamp[2] = {false, false};
-    static float needlePosition(float db);   // VU dB -> 0..1 on the analog scale
+    static float meterPosition(float db);
 
     // Rhythm trace: a sweeping heartbeat-style line driven by bass hits.
     static constexpr int kTrace = 600;
@@ -44,7 +46,8 @@ public:
 private:
     void fft();
     std::vector<int> bandIndex_;   // which ISO 1/3-octave centres are in use
-    std::vector<float> peakTimer_;
+    std::vector<float> peakTimer_, chTimer_[2];
+    float meterDb_[2] = {-70.f, -70.f};
     float vuPeakTimer_[2] = {0, 0};
     float vuLin_[2] = {0, 0};
     std::vector<float> window_;
