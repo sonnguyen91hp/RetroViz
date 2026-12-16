@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(RetroViz VERSION 0.5.0 LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)   # C++/WinRT needs standard coroutines
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Static C++ runtime so the exe runs without installing the VC++ redistributable.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -16,7 +16,7 @@ add_executable(RetroViz WIN32
     src/nowplaying.cpp
 )
 
-target_compile_definitions(RetroViz PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+target_compile_definitions(RetroViz PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(RetroViz PRIVATE d2d1 dwrite ole32 uuid winmm shell32 advapi32 user32 gdi32)
 
 if(MSVC)
