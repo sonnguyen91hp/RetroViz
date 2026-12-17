@@ -285,7 +285,12 @@ void Analyzer::process(const float* l, const float* r, int rate, bool silent, fl
     }
 
     // Road paint: one dash passes per beat (100 BPM pace when no beat is found).
-    if (!silent) dashPhase = std::fmod(dashPhase + dt * (bpm > 0 ? bpm : 100.f) / 60.f, 1.f);
+    if (!silent) {
+        // One centre-line dash per beat; the road moves at the same speed (7 dashes per road length).
+        const float beats = dt * (bpm > 0 ? bpm : 100.f) / 60.f;
+        dashPhase = std::fmod(dashPhase + beats, 1.f);
+        roadScroll = std::fmod(roadScroll + beats / 7.f, 1.f);
+    }
 
     // ---- Rhythm: onset strength from the whole spectrum (spectral flux) ----
     // Each band's rise in dB since the last frame, summed over all bands, so hi-hats, snares,

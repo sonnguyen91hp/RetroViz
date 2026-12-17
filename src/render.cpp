@@ -62,7 +62,8 @@ void Renderer::resize(UINT w, UINT h) {
 unsigned Renderer::bgKey(const Analyzer& a, const Settings& s) const {
     return (unsigned)s.palette | (unsigned)a.bandCount() << 8 | (unsigned)s.showVu << 16 |
            (unsigned)s.analogVu << 17 | (unsigned)s.compact << 18 | (unsigned)s.trace << 19 |
-           (unsigned)s.view << 20 | (unsigned)s.marquee << 22 | (unsigned)s.meterBallistics << 24;
+           (unsigned)s.view << 20 | (unsigned)s.marquee << 22 | (unsigned)s.meterBallistics << 24 |
+           (unsigned)s.roadMoves << 26 | (unsigned)s.roadVuReverse << 27;
 }
 
 // Vertical stack, top to bottom:
@@ -86,7 +87,7 @@ Renderer::Layout Renderer::layout(const Analyzer& a, const Settings& s) const {
     L.showMarquee = s.marquee != 0;
     float mqH = 0;
     if (L.showMarquee) {
-        L.mqPitch = std::clamp(L.H * 0.0042f, 2.5f, 7.f);
+        L.mqPitch = std::clamp(L.H * 0.0058f, 3.5f, 9.f);   // big dots, like a real matrix display
         mqH = (kMqRows + 2) * L.mqPitch;
         L.mqCols = std::max(20, (int)((L.W - 2 * L.pad) / L.mqPitch) - 2);
         L.mqX0 = (L.W - L.mqCols * L.mqPitch) / 2.f;
@@ -185,6 +186,7 @@ Renderer::Quad Renderer::roadCell(const Layout& L, int ch, float f0, float f1, f
 
 // LED slat i (0 = the narrow tip) of the VU wedge beside the far end of the road.
 Renderer::Quad Renderer::vuSlat(const Layout& L, int ch, int i, int n) const {
+    if (vuReverse_) i = n - 1 - i;   // low level at the wide top, filling down toward the tip
     const float Hr = L.specBot - L.specTop;
     const float span = L.W / 2 - L.pad - L.roadTopHalf;
     const float mg = L.fs * marginScale_;   // room between the wedge and the road edge
@@ -233,8 +235,9 @@ D2D1_POINT_2F grow(D2D1_POINT_2F p, D2D1_POINT_2F c, float g) {
 
 void Renderer::buildRoadMeshes(const Layout& L, const Analyzer& a, int view) {
     const int nb = a.bandCount(), cells = view == 1 ? L.roadRows : L.roadSegs;
+    const bool moving = view == 2 && roadMoves_;
     roadSegs_.clear();
-    roadSegs_.resize((size_t)2 * nb * cells);
+    if (!moving) roadSegs_.resize((size_t)2 * nb * cells);
     auto add = [&](Seg& sg, const Quad& q) {
         makeMesh(q, sg.body);
         D2D1_POINT_2F c = D2D1::Point2F((q.p[0].x + q.p[1].x + q.p[2].x + q.p[3].x) / 4,
@@ -244,7 +247,7 @@ void Renderer::buildRoadMeshes(const Layout& L, const Analyzer& a, int view) {
         for (int k = 0; k < 4; ++k) o.p[k] = grow(q.p[k], c, g);
         makeMesh(o, sg.glow);
     };
-    for (int ch = 0; ch < 2; ++ch)
+    for (int ch = 0; ch < 2 && !moving; ++ch)
         for (int b = 0; b < nb; ++b)
             for (int j = 0; j < cells; ++j) {
                 Quad q = view == 1 ? roadCell(L, ch, (b + 0.12f) / nb, (b + 0.88f) / nb, (j + 0.1f) / cells,
@@ -276,7 +279,6 @@ void Renderer::drawDashes(ID2D1RenderTarget* t, const Layout& L, float phase) {
 
 void Renderer::drawRoad(const Analyzer& a, const Settings& s, const Layout& L) {
     const int nb = a.bandCount(), view = s.view, cells = view == 1 ? L.roadRows : L.roadSegs;
-    if (roadSegs_.size() != (size_t)2 * nb * cells) return;
     auto litMesh = [&](const Seg& sg, UINT32 c) {
         if (!sg.body) return;
         brush_->SetColor(rgb(c, 0.16f));
@@ -284,7 +286,9 @@ void Renderer::drawRoad(const Analyzer& a, const Settings& s, const Layout& L) {
         brush_->SetColor(rgb(c));
         rt_->FillMesh(sg.body.get(), brush_.get());
     };
-    for (int ch = 0; ch < 2; ++ch) {
+    const bool moving = s.view == 2 && s.roadMoves;
+    if (moving) drawMovingRoad(a, s, L);
+    for (int ch = 0; ch < 2 && !moving && roadSegs_.size() == (size_t)2 * nb * cells; ++ch) {
         if (a.chLevel[ch].size() != (size_t)nb) continue;
         for (int b = 0; b < nb; ++b) {
             const int on = (int)std::lround(a.chLevel[ch][b] * cells);
@@ -307,6 +311,97 @@ void Renderer::drawRoad(const Analyzer& a, const Settings& s, const Layout& L) {
             }
         }
     }
+}
+
+void Renderer::buildMesh(const std::vector<D2D1_TRIANGLE>& tris, Com<ID2D1Mesh>& out) {
+    out.reset();
+    if (tris.empty() || FAILED(rt_->CreateMesh(out.put()))) return;
+    Com<ID2D1TessellationSink> sink;
+    if (FAILED(out->Open(sink.put()))) { out.reset(); return; }
+    sink->AddTriangles(tris.data(), (UINT32)tris.size());
+    if (FAILED(sink->Close())) out.reset();
+}
+
+// Road B with the strips travelling toward you: every band slides down the road with the
+// centre-line paint, leaves at the near end and comes back at the far end, so the frequencies
+// cycle round. Geometry changes every frame, so lit, glow and unlit cells are gathered into one
+// mesh per colour and drawn with a handful of calls.
+void Renderer::drawMovingRoad(const Analyzer& a, const Settings& s, const Layout& L) {
+    const int nb = a.bandCount(), cells = L.roadSegs;
+    const int groups = byFrequency_ ? nb : cells;
+    groupTris_.resize((size_t)3 * groups);
+    for (auto& v : groupTris_) v.clear();
+    auto push = [&](int kind, int g, const Quad& q) {
+        auto& v = groupTris_[(size_t)kind * groups + g];
+        v.push_back({q.p[0], q.p[1], q.p[2]});
+        v.push_back({q.p[0], q.p[2], q.p[3]});
+    };
+    const float S = 1.f + 1.f / nb, step = S / nb;   // a band slot, including one hidden slot for the wrap
+    float labelT[64];
+    int labelB[64], labels = 0;
+    for (int b = 0; b < nb; ++b) {
+        float f = (b + 1.f) / nb - a.roadScroll;
+        f -= std::floor(f);
+        const float u = f * S - step;
+        const float t0 = std::max(0.f, u + 0.14f * step), t1 = std::min(1.f, u + 0.80f * step);
+        if (t1 <= t0) continue;
+        if (labels < 64 && u + 0.47f * step > 0.03f && u + 0.47f * step < 0.8f) {
+            labelT[labels] = u + 0.47f * step;
+            labelB[labels++] = b;
+        }
+        for (int ch = 0; ch < 2; ++ch) {
+            const bool have = a.chLevel[ch].size() == (size_t)nb;
+            const int on = have ? (int)std::lround(a.chLevel[ch][b] * cells) : 0;
+            const int pk = have ? peakRow(a.chPeak[ch][b], cells, s.peakStyle) : -1;
+            for (int j = 0; j < cells; ++j) {
+                const Quad q = roadCell(L, ch, (j + 0.1f) / cells, (j + 0.86f) / cells, t0, t1);
+                const int g = byFrequency_ ? b : j;
+                const bool isPeak = have && s.showPeaks && j == pk && a.chPeak[ch][b] > 0.03f;
+                if (j >= on && !isPeak) { push(0, g, q); continue; }
+                const D2D1_POINT_2F c = D2D1::Point2F((q.p[0].x + q.p[2].x) / 2, (q.p[0].y + q.p[2].y) / 2);
+                const float gw = std::max(1.5f, std::min(std::fabs(q.p[1].x - q.p[0].x), std::fabs(q.p[0].y - q.p[3].y)) * 0.35f);
+                Quad o;
+                for (int k = 0; k < 4; ++k)
+                    o.p[k] = D2D1::Point2F(q.p[k].x + (q.p[k].x > c.x ? gw : -gw), q.p[k].y + (q.p[k].y > c.y ? gw : -gw));
+                push(1, g, o);
+                push(2, g, q);
+            }
+        }
+    }
+    const float alpha[3] = {0.075f, 0.16f, 1.f};
+    for (int kind = 0; kind < 3; ++kind)
+        for (int g = 0; g < groups; ++g) {
+            const auto& v = groupTris_[(size_t)kind * groups + g];
+            if (v.empty()) continue;
+            Com<ID2D1Mesh> mesh;
+            buildMesh(v, mesh);
+            if (!mesh) continue;
+            brush_->SetColor(rgb(byFrequency_ ? bandColour_[g] : rowColour_[g], alpha[kind]));
+            rt_->FillMesh(mesh.get(), brush_.get());
+        }
+    // Frequency labels ride along beside the left road edge
+    brush_->SetColor(rgb(traceColour_, 0.55f));
+    const int every = nb > 20 ? 3 : 2;
+    for (int i = 0; i < labels; ++i) {
+        if (labelB[i] % every) continue;
+        const float y = roadY(L, labelT[i]);
+        text(rt_.get(), a.bandLabel(labelB[i]), roadEdge(L, y) - L.fs * 0.4f - 200, y - L.fs * 0.75f, 200,
+             DWRITE_TEXT_ALIGNMENT_TRAILING);
+    }
+}
+
+void Renderer::drawToast(const Layout& L, float dt) {
+    if (toastLeft_ <= 0 || !font_) return;
+    toastLeft_ -= dt;
+    const float fade = std::clamp(toastLeft_ / 0.4f, 0.f, 1.f);
+    const float w = std::min(L.W - 2 * L.pad, L.fs * 26.f), h = L.fs * 2.2f;
+    const float x = (L.W - w) / 2, y = std::max(8.f, L.H * 0.022f);
+    brush_->SetColor(rgb(0x000000, 0.85f * fade));
+    rt_->FillRectangle(D2D1::RectF(x, y, x + w, y + h), brush_.get());
+    brush_->SetColor(rgb(traceColour_, 0.6f * fade));
+    rt_->DrawRectangle(D2D1::RectF(x, y, x + w, y + h), brush_.get(), 1.f);
+    brush_->SetColor(rgb(traceColour_, fade));
+    text(rt_.get(), toast_.c_str(), x, y + (h - L.fs * 1.5f) / 2, w, DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
 // ---- Text helpers --------------------------------------------------------------------------
@@ -479,7 +574,7 @@ void Renderer::setMarqueeText(const std::wstring& textIn) {
     HDC dc = CreateCompatibleDC(nullptr);
     if (!dc) return;
     LOGFONTW lf{};
-    lf.lfHeight = -11;
+    lf.lfHeight = -9;
     lf.lfWeight = FW_NORMAL;
     lf.lfQuality = NONANTIALIASED_QUALITY;
     wcscpy(lf.lfFaceName, L"Tahoma");
@@ -502,7 +597,7 @@ void Renderer::setMarqueeText(const std::wstring& textIn) {
         memset(bits, 0, (size_t)w * kMqRows * 4);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(255, 255, 255));
-        TextOutW(dc, 1, 1, mqText_.c_str(), (int)mqText_.size());
+        TextOutW(dc, 1, 2, mqText_.c_str(), (int)mqText_.size());
         GdiFlush();
         mqW_ = w;
         mqMask_.resize((size_t)w * kMqRows);
@@ -559,6 +654,8 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
     if (L.showTrace)
         makeFont(dwrite_.get(), bpmFont_, std::min(L.trY1 - L.trY0, L.fs * 6.f) * 0.6f, DWRITE_FONT_WEIGHT_BOLD, true);
     marginScale_ = s.view == 2 ? 3.4f : 1.2f;
+    vuReverse_ = s.roadVuReverse;
+    roadMoves_ = s.roadMoves;
     capGap_ = L.fs * 0.15f;
     marqueeSpeed_ = std::clamp(s.marqueeSpeed, 2.f, 400.f);
 
@@ -629,7 +726,8 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
         brush_->SetColor(rgb(traceColour_, 0.22f));
         bt->DrawLine(road.p[0], road.p[3], brush_.get(), 1.5f);
         bt->DrawLine(road.p[1], road.p[2], brush_.get(), 1.5f);
-        for (int ch = 0; ch < 2; ++ch)
+        const bool moving = s.view == 2 && s.roadMoves;   // moving strips draw their own unlit cells
+        for (int ch = 0; ch < 2 && !moving; ++ch)
             for (int b = 0; b < nb; ++b)
                 for (int j = 0; j < cells; ++j) {
                     brush_->SetColor(ghost(byFrequency_ ? bandColour_[b] : rowColour_[j]));
@@ -663,7 +761,7 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
                     text(bt.get(), a.bandLabel(b), cx - 60, L.specBot + L.fs * 0.35f, 120, DWRITE_TEXT_ALIGNMENT_CENTER);
                 }
             }
-        } else {
+        } else if (!moving) {
             // Frequencies beside the left road edge, bass nearest
             const float minDy = L.fs * 1.3f;
             float lastY = 1e9f;
@@ -843,6 +941,7 @@ void Renderer::draw(const Analyzer& a, const Settings& s) {
 
     if (L.showMarquee) drawMarquee(L, dt);
     else mqScroll_ = false;
+    drawToast(L, dt);
 
     if (L.showTrace || L.analog) {
         rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);

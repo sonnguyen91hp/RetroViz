@@ -22,6 +22,10 @@ public:
     void setMarqueeText(const std::wstring& text);
     bool marqueeScrolling() const { return mqScroll_; }
 
+    // Short message across the top for a couple of seconds (palette or view name after a key press).
+    void showToast(const std::wstring& text, float seconds = 2.2f) { toast_ = text; toastLeft_ = seconds; }
+    bool toastActive() const { return toastLeft_ > 0; }
+
 private:
     struct Meter { float x, y, w, h; };   // analog meter window
     struct Quad { D2D1_POINT_2F p[4]; };
@@ -72,6 +76,9 @@ private:
 
     void drawTrace(const Analyzer& a, const Layout& L);
     void drawMarquee(const Layout& L, float dt);
+    void drawToast(const Layout& L, float dt);
+    void drawMovingRoad(const Analyzer& a, const Settings& s, const Layout& L);
+    void buildMesh(const std::vector<D2D1_TRIANGLE>& tris, Com<ID2D1Mesh>& out);
 
     HWND hwnd_ = nullptr;
     Com<ID2D1Factory> factory_;
@@ -100,6 +107,10 @@ private:
     float marqueeSpeed_ = 30.f;
     float marginScale_ = 1.2f;   // road VU wedge distance from the road edge, in font heights
     float capGap_ = 4.f;
-    static constexpr int kMqRows = 14;
+    bool vuReverse_ = false, roadMoves_ = true;
+    std::wstring toast_;
+    float toastLeft_ = 0;
+    std::vector<std::vector<D2D1_TRIANGLE>> groupTris_;   // moving road: [kind][colour group], rebuilt each frame
+    static constexpr int kMqRows = 12;
     LARGE_INTEGER lastFrame_{};
 };

@@ -26,7 +26,7 @@ also turn on **Start with Windows**.
 | Key | Does |
 | --- | --- |
 | 1 to 9 | Show on that monitor (numbers match the **Show on monitor** menu) |
-| C | Next colour palette |
+| C | Next colour palette (Shift+C goes back); its name shows across the top |
 | P | Peak-hold dots on or off |
 | U | Peak dots fall after the hold, or fly upward and vanish |
 | L | Auto level on or off (full bar height follows the loudest level reached) |
@@ -35,7 +35,7 @@ also turn on **Start with Windows**.
 | R | Next view: normal spectrum, road A, road B |
 | N | Now-playing display: off, above the spectrum, at the bottom |
 | K | Analog needles: peak power (fast) or classic VU (smooth) |
-| A | Analog needle VU meters, or LED bars |
+| A | Analog needle meters, or LED bars |
 | V | VU meters on or off |
 | B | 31 or 16 bands |
 | F or F11 | Fullscreen or window |
@@ -43,6 +43,8 @@ also turn on **Start with Windows**.
 | Esc | Hide to tray (click the tray icon to bring it back) |
 
 ## Colour palettes
+
+The **Colour palette** menu groups them by family, with each palette's style on the right: LED zones (a main colour with warning and clip colours near the top, like real meters), one colour, gradient, or by frequency (each bar its own colour). The VU meters, rhythm trace, analog meter backlight and now-playing dots all follow the chosen palette.
 
 | Palette | Look |
 | --- | --- |
@@ -95,7 +97,10 @@ Example, purple to pink to white, blended: `CustomColours=#7A3DFF, #FF3DC8, #FFF
 The spectrum becomes a road running away from you. The left lane is the left channel and the right lane the right channel. The VU meters are LED wedges in the two triangles beside the far end of the road, and the rhythm trace stays above it.
 
 - **Road A:** each lane holds the bands side by side, bass at the outer edge and treble at the centre line. Bars grow away from you.
-- **Road B:** bass is nearest and treble farthest. Each band is a strip across its lane that lights from the road edge toward the centre line. The centre-line paint moves toward you, one dash per beat.
+- **Road B:** bass is nearest and treble farthest. Each band is a strip across its lane that lights from the road edge toward the centre line. The centre-line paint moves toward you, one dash per beat. With **Road B: strips travel toward you** (on by default) the strips move with the road too: each band slides toward you, leaves at the near end and comes back at the far end, so the frequencies cycle round.
+- **Road VU wedges: low level at the top** flips the wedges so they fill from the wide top down toward the tip.
+
+The **View** menu holds the three views and both road options.
 
 ## Now playing (N)
 
@@ -122,6 +127,8 @@ from the keys or menu. Edit it while the app is closed for the finer controls:
 | MeterBallistics | 0 | Analog needles: 0 peak power, 1 classic VU |
 | View | 0 | 0 normal spectrum, 1 road A, 2 road B |
 | NowPlaying | 2 | Now-playing display: 0 off, 1 above the spectrum, 2 at the bottom |
+| RoadBMoves | 1 | Road B strips travel toward you and cycle round |
+| RoadVuReverse | 0 | 1 = road VU wedges fill from the wide top down |
 | NowPlayingSpeed | 30 | Scroll speed in dot columns per second |
 | CompactSpectrum | 0 | 1 for a 70% height spectrum |
 | RhythmTrace | 1 | Show the rhythm trace when the spectrum is compact |

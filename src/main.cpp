@@ -33,6 +33,7 @@ enum Cmd : UINT {
     CMD_VIEW0 = 250,      // +view (normal, road A, road B)
     CMD_MARQUEE0 = 260,   // +now-playing position (off, top, bottom)
     CMD_BALLISTICS0 = 270,   // +analog needle ballistics (peak, VU)
+    CMD_ROADMOVE = 280, CMD_ROADVUREV, CMD_METERLED,
     CMD_MONITOR0 = 300,   // +monitor index
 };
 
@@ -248,64 +249,99 @@ void setVisible(bool v) {
 }
 
 void showMenu() {
-    HMENU colours = CreatePopupMenu();
-    const auto pals = allPalettes(app.cfg);
-    for (int i = 0; i < (int)pals.size(); ++i) {
-        if (i == (int)pals.size() - 1) AppendMenuW(colours, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(colours, MF_STRING | (i == app.cfg.palette ? MF_CHECKED : 0), CMD_PALETTE0 + i, pals[i].name.c_str());
-    }
+    const Settings& c = app.cfg;
+    auto item = [](HMENU m, UINT id, const wchar_t* text, bool checked, bool enabled = true) {
+        AppendMenuW(m, MF_STRING | (checked ? MF_CHECKED : 0) | (enabled ? 0 : MF_GRAYED), id, text);
+    };
+    auto radio = [](HMENU m, UINT id, const wchar_t* text, bool on) {
+        AppendMenuW(m, MF_STRING, id, text);
+        if (on) CheckMenuRadioItem(m, id, id, id, MF_BYCOMMAND);
+    };
+    auto sub = [](HMENU m, HMENU child, const std::wstring& text) {
+        AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(child), text.c_str());
+    };
+
+    // Monitor
     HMENU screens = CreatePopupMenu();
     const auto mons = monitors();
     const int current = resolvedMonitor(mons);
     for (int i = 0; i < (int)mons.size(); ++i)
-        AppendMenuW(screens, MF_STRING | (i == current ? MF_CHECKED : 0), CMD_MONITOR0 + i, monitorLabel(mons[i], i).c_str());
-    HMENU bands = CreatePopupMenu();
-    AppendMenuW(bands, MF_STRING | (app.cfg.bands == 31 ? MF_CHECKED : 0), CMD_BANDS31, L"31 bands (1/3 octave)");
-    AppendMenuW(bands, MF_STRING | (app.cfg.bands == 16 ? MF_CHECKED : 0), CMD_BANDS16, L"16 bands (2/3 octave)");
+        radio(screens, CMD_MONITOR0 + i, monitorLabel(mons[i], i).c_str(), i == current);
 
+    // View: normal spectrum or one of the two roads, plus the road options
     HMENU views = CreatePopupMenu();
-    const wchar_t* viewNames[] = {L"Normal spectrum", L"Road A: bands across each lane", L"Road B: bass near, treble far"};
-    for (int i = 0; i < 3; ++i)
-        AppendMenuW(views, MF_STRING | (app.cfg.view == i ? MF_CHECKED : 0), CMD_VIEW0 + i, viewNames[i]);
-    HMENU marquee = CreatePopupMenu();
-    const wchar_t* mqNames[] = {L"Off", L"Above the spectrum", L"At the bottom"};
-    for (int i = 0; i < 3; ++i)
-        AppendMenuW(marquee, MF_STRING | (app.cfg.marquee == i ? MF_CHECKED : 0), CMD_MARQUEE0 + i, mqNames[i]);
-    HMENU needles = CreatePopupMenu();
-    AppendMenuW(needles, MF_STRING | (app.cfg.meterBallistics == 0 ? MF_CHECKED : 0), CMD_BALLISTICS0,
-                L"Peak power (fast up, slow fall)\tK");
-    AppendMenuW(needles, MF_STRING | (app.cfg.meterBallistics == 1 ? MF_CHECKED : 0), CMD_BALLISTICS0 + 1,
-                L"Classic VU (smooth)\tK");
+    radio(views, CMD_VIEW0, L"Normal spectrum", c.view == 0);
+    radio(views, CMD_VIEW0 + 1, L"Road A: bands across each lane", c.view == 1);
+    radio(views, CMD_VIEW0 + 2, L"Road B: bass near, treble far", c.view == 2);
+    AppendMenuW(views, MF_SEPARATOR, 0, nullptr);
+    item(views, CMD_ROADMOVE, L"Road B: strips travel toward you", c.roadMoves, c.view == 2);
+    item(views, CMD_ROADVUREV, L"Road VU wedges: low level at the top", c.roadVuReverse, c.view != 0 && c.showVu);
 
+    // Colour palette, one submenu per family, style shown on the right
+    HMENU colours = CreatePopupMenu();
+    const auto pals = allPalettes(c);
+    std::vector<std::wstring> groups;
+    for (const auto& p : pals)
+        if (std::find(groups.begin(), groups.end(), p.group) == groups.end()) groups.push_back(p.group);
+    for (const auto& g : groups) {
+        HMENU fam = CreatePopupMenu();
+        bool here = false;
+        for (int i = 0; i < (int)pals.size(); ++i) {
+            if (pals[i].group != g) continue;
+            radio(fam, CMD_PALETTE0 + i, (pals[i].name + L"\t" + pals[i].style()).c_str(), i == c.palette);
+            here |= i == c.palette;
+        }
+        if (g == L"Custom") AppendMenuW(colours, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(colours, MF_POPUP | (here ? MF_CHECKED : 0), reinterpret_cast<UINT_PTR>(fam), g.c_str());
+    }
+
+    // Spectrum
+    HMENU spectrum = CreatePopupMenu();
+    radio(spectrum, CMD_BANDS31, L"31 bands (1/3 octave)\tB", c.bands == 31);
+    radio(spectrum, CMD_BANDS16, L"16 bands (2/3 octave)\tB", c.bands == 16);
+    AppendMenuW(spectrum, MF_SEPARATOR, 0, nullptr);
+    item(spectrum, CMD_AUTOLEVEL, L"Auto level (bars reach the top)\tL", c.autoLevel);
+    item(spectrum, CMD_COMPACT, L"Compact (70% height)\tH", c.compact, c.view == 0);
+    AppendMenuW(spectrum, MF_SEPARATOR, 0, nullptr);
+    item(spectrum, CMD_PEAKS, L"Peak dots\tP", c.showPeaks);
+    radio(spectrum, CMD_PEAKFALL, L"Peak dots hold, then fall\tU", c.peakStyle == 0);
+    radio(spectrum, CMD_PEAKFLY, L"Peak dots hold, then fly up\tU", c.peakStyle == 1);
+
+    // Meters
+    HMENU meters = CreatePopupMenu();
+    item(meters, CMD_VU, L"Show VU meters\tV", c.showVu);
+    AppendMenuW(meters, MF_SEPARATOR, 0, nullptr);
+    radio(meters, CMD_METERLED, L"LED bars\tA", !c.analogVu);
+    radio(meters, CMD_ANALOG, L"Analog needle meters\tA", c.analogVu);
+    AppendMenuW(meters, MF_SEPARATOR, 0, nullptr);
+    radio(meters, CMD_BALLISTICS0, L"Needles: peak power (fast)\tK", c.meterBallistics == 0);
+    radio(meters, CMD_BALLISTICS0 + 1, L"Needles: classic VU (smooth)\tK", c.meterBallistics == 1);
+    AppendMenuW(meters, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(meters, MF_STRING | MF_GRAYED, 0, L"Road views always use LED wedges");
+
+    // Now playing
+    HMENU marquee = CreatePopupMenu();
+    radio(marquee, CMD_MARQUEE0, L"Off", c.marquee == 0);
+    radio(marquee, CMD_MARQUEE0 + 1, L"Above the spectrum", c.marquee == 1);
+    radio(marquee, CMD_MARQUEE0 + 2, L"At the bottom", c.marquee == 2);
+
+    const wchar_t* viewName[] = {L"Normal spectrum", L"Road A", L"Road B"};
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(screens), L"Show on monitor");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(views), L"View\tR");
+    sub(m, screens, L"Show on monitor\t1-9");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(colours), L"Colour palette\tC");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(bands), L"Bands\tB");
-    HMENU peaks = CreatePopupMenu();
-    AppendMenuW(peaks, MF_STRING | (app.cfg.showPeaks ? MF_CHECKED : 0), CMD_PEAKS, L"Show peak dots\tP");
-    AppendMenuW(peaks, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(peaks, MF_STRING | (app.cfg.peakStyle == 0 ? MF_CHECKED : 0), CMD_PEAKFALL, L"Hold, then fall\tU");
-    AppendMenuW(peaks, MF_STRING | (app.cfg.peakStyle == 1 ? MF_CHECKED : 0), CMD_PEAKFLY, L"Hold, then fly up\tU");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(peaks), L"Peak dots");
-    AppendMenuW(m, MF_STRING | (app.cfg.autoLevel ? MF_CHECKED : 0), CMD_AUTOLEVEL, L"Auto level (bars reach the top)\tL");
-    AppendMenuW(m, MF_STRING | (app.cfg.compact ? MF_CHECKED : 0), CMD_COMPACT, L"Compact spectrum (70% height)\tH");
-    AppendMenuW(m, MF_STRING | (app.cfg.trace ? MF_CHECKED : 0) | (app.cfg.compact || app.cfg.view ? 0 : MF_GRAYED), CMD_TRACE,
-                L"Rhythm trace above spectrum\tT");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(marquee), L"Now playing display\tN");
+    sub(m, views, std::wstring(L"View: ") + viewName[std::clamp(c.view, 0, 2)] + L"\tR");
+    sub(m, colours, L"Colour palette: " + activePalette(c).fullName() + L"\tC");
+    sub(m, spectrum, L"Spectrum");
+    sub(m, meters, L"Meters");
+    item(m, CMD_TRACE, L"Rhythm trace and BPM\tT", c.trace && (c.compact || c.view != 0));
+    sub(m, marquee, L"Now playing display\tN");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING | (app.cfg.showVu ? MF_CHECKED : 0), CMD_VU, L"VU meters\tV");
-    AppendMenuW(m, MF_STRING | (app.cfg.analogVu ? MF_CHECKED : 0) | (app.cfg.showVu ? 0 : MF_GRAYED), CMD_ANALOG,
-                L"Analog needle meters\tA");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(needles), L"Needle movement");
+    item(m, CMD_FULLSCREEN, L"Fullscreen\tF", c.fullscreen);
+    item(m, CMD_AUTOSTART, L"Start with Windows", autostartEnabled());
+    item(m, CMD_RELOAD, L"Reload settings.ini\tCtrl+R", false);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING | (app.cfg.fullscreen ? MF_CHECKED : 0), CMD_FULLSCREEN, L"Fullscreen\tF");
-    AppendMenuW(m, MF_STRING | (autostartEnabled() ? MF_CHECKED : 0), CMD_AUTOSTART, L"Start with Windows");
-    AppendMenuW(m, MF_STRING, CMD_RELOAD, L"Reload settings.ini\tCtrl+R");
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, CMD_SHOWHIDE, app.visible ? L"Hide to tray\tEsc" : L"Show");
-    AppendMenuW(m, MF_STRING, CMD_EXIT, L"Exit");
+    item(m, CMD_SHOWHIDE, app.visible ? L"Hide to tray\tEsc" : L"Show", false);
+    item(m, CMD_EXIT, L"Exit", false);
 
     POINT pt;
     GetCursorPos(&pt);
@@ -335,7 +371,10 @@ void command(UINT id) {
         case CMD_PEAKS: c.showPeaks = !c.showPeaks; break;
         case CMD_PEAKFALL: c.peakStyle = 0; c.showPeaks = true; break;
         case CMD_PEAKFLY: c.peakStyle = 1; c.showPeaks = true; break;
-        case CMD_ANALOG: c.analogVu = !c.analogVu; c.showVu = true; break;
+        case CMD_ANALOG: c.analogVu = true; c.showVu = true; break;
+        case CMD_METERLED: c.analogVu = false; c.showVu = true; break;
+        case CMD_ROADMOVE: c.roadMoves = !c.roadMoves; break;
+        case CMD_ROADVUREV: c.roadVuReverse = !c.roadVuReverse; break;
         case CMD_COMPACT: c.compact = !c.compact; break;
         case CMD_TRACE:
             if (c.view != 0) c.trace = !c.trace;   // road view: the trace sits above the road
@@ -359,6 +398,19 @@ void command(UINT id) {
     refreshPalettes(c);
     app.renderer.invalidateBackground();
     app.dirty = true;
+
+    // Say on screen what just changed, so you can switch without opening the menu.
+    std::wstring toast;
+    if (id >= CMD_PALETTE0 && id < CMD_PALETTE0 + (UINT)paletteCount()) toast = activePalette(c).fullName();
+    else if (id >= CMD_VIEW0 && id < CMD_VIEW0 + 3)
+        toast = c.view == 0 ? L"Normal spectrum" : c.view == 1 ? L"Road A: bands across each lane" : L"Road B: bass near, treble far";
+    else if (id >= CMD_MARQUEE0 && id < CMD_MARQUEE0 + 3)
+        toast = c.marquee == 0 ? L"Now playing: off" : c.marquee == 1 ? L"Now playing: above the spectrum" : L"Now playing: at the bottom";
+    else if (id >= CMD_BALLISTICS0 && id < CMD_BALLISTICS0 + 2)
+        toast = c.meterBallistics ? L"Needles: classic VU" : L"Needles: peak power";
+    else if (id == CMD_ROADMOVE) toast = c.roadMoves ? L"Road B strips travel toward you" : L"Road B strips stay still";
+    else if (id == CMD_ROADVUREV) toast = c.roadVuReverse ? L"VU wedges: low level at the top" : L"VU wedges: low level at the tip";
+    if (!toast.empty()) app.renderer.showToast(toast);
 }
 
 LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -383,10 +435,14 @@ LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_KEYDOWN:
             switch (wp) {
-                case 'C': command(CMD_PALETTE0 + (app.cfg.palette + 1) % paletteCount()); break;
+                case 'C': {   // Shift+C goes back
+                    const int n = paletteCount(), step = GetKeyState(VK_SHIFT) < 0 ? n - 1 : 1;
+                    command(CMD_PALETTE0 + (app.cfg.palette + step) % n);
+                    break;
+                }
                 case 'P': command(CMD_PEAKS); break;
                 case 'U': command(app.cfg.peakStyle == 0 ? CMD_PEAKFLY : CMD_PEAKFALL); break;
-                case 'A': command(CMD_ANALOG); break;
+                case 'A': command(app.cfg.analogVu ? CMD_METERLED : CMD_ANALOG); break;
                 case 'H': command(CMD_COMPACT); break;
                 case 'T': command(CMD_TRACE); break;
                 case 'L': command(CMD_AUTOLEVEL); break;
@@ -520,6 +576,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     std::vector<float> l(Analyzer::kFft), r(Analyzer::kFft);
     uint64_t lastCount = 0;
     double lastAudio = 0, last = now(), lastTitle = -10;
+    bool toastWas = false;
     bool running = true;
 
     while (running) {
@@ -551,14 +608,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
             }
             // Once everything has settled to zero, stop drawing until audio returns
             // (the now-playing text keeps scrolling at a lower rate).
-            if (app.analyzer.active() || wasActive || app.dirty || app.renderer.marqueeScrolling()) {
+            const bool toast = app.renderer.toastActive();
+            if (toast != toastWas) app.dirty = true;   // one more frame clears it
+            toastWas = toast;
+            if (app.analyzer.active() || wasActive || app.dirty || toast || app.renderer.marqueeScrolling()) {
                 app.renderer.draw(app.analyzer, app.cfg);
                 app.dirty = false;
             }
         }
 
         // Full frame rate while music plays; a few checks per second when idle or hidden.
-        const double fps = !app.visible ? 4.0 : app.analyzer.active() ? app.cfg.fps : app.renderer.marqueeScrolling() ? 30.0 : 10.0;
+        const double fps = !app.visible ? 4.0 : app.analyzer.active() ? app.cfg.fps
+                       : app.renderer.marqueeScrolling() || app.renderer.toastActive() ? 30.0 : 10.0;
         const double wait = frameStart + 1.0 / fps - now();
         if (wait > 0)
             MsgWaitForMultipleObjectsEx(0, nullptr, (DWORD)(wait * 1000.0), QS_ALLINPUT, MWMO_INPUTAVAILABLE);

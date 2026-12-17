@@ -24,6 +24,7 @@ public:
     std::vector<float> level, peak;               // mono (normal mode)
     std::vector<float> chLevel[2], chPeak[2];     // left and right channel (road mode)
     float dashPhase = 0;                          // road centre-line animation, 0..1 per dash
+    float roadScroll = 0;                         // road B travel, 0..1 = one road length
     float vu[2] = {0, 0}, vuPeak[2] = {0, 0};
 
     // Analog meter: needle position 0..1 on the -60..+6 dB face, with mechanical overshoot.

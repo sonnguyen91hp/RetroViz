@@ -107,7 +107,24 @@ std::vector<Palette> allPalettes(const Settings& s) {
         {L"Cyberpunk: Neon (by frequency)", {{0, 0x00F0FF}, {.35f, 0x7B2BFF}, {.7f, 0xFF2A6D}, {1, 0xFCEE0A}},
          true, true},
     };
+    // Families for the menu: "Japan: Sakura" -> group "Japan", name "Sakura".
+    for (size_t i = 0; i < v.size(); ++i) {
+        Palette& p = v[i];
+        const auto colon = p.name.find(L": ");
+        if (colon != std::wstring::npos) {
+            p.group = p.name.substr(0, colon);
+            p.name = p.name.substr(colon + 2);
+        } else {
+            p.group = i < 6 ? L"Classic hi-fi" : L"Gradients";
+        }
+        for (const wchar_t* tag : {L" (by frequency)", L" (one colour)"}) {
+            const auto at = p.name.find(tag);
+            if (at != std::wstring::npos) p.name.erase(at);
+        }
+    }
     v.push_back(parseCustom(s));
+    v.back().group = L"Custom";
+    v.back().name = L"Your colours (settings.ini)";
     return v;
 }
 
