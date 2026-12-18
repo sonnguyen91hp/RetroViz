@@ -63,7 +63,7 @@ unsigned Renderer::bgKey(const Analyzer& a, const Settings& s) const {
     return (unsigned)s.palette | (unsigned)a.bandCount() << 8 | (unsigned)s.showVu << 16 |
            (unsigned)s.analogVu << 17 | (unsigned)s.compact << 18 | (unsigned)s.trace << 19 |
            (unsigned)s.view << 20 | (unsigned)s.marquee << 22 | (unsigned)s.meterBallistics << 24 |
-           (unsigned)s.roadMoves << 26 | (unsigned)s.roadVuReverse << 27;
+           (unsigned)s.roadMoves << 26 | (unsigned)s.roadVuReverse << 27 | (unsigned)s.roadCar << 28;
 }
 
 // Vertical stack, top to bottom:
@@ -82,6 +82,8 @@ Renderer::Layout Renderer::layout(const Analyzer& a, const Settings& s) const {
     L.road = s.view != 0;
     const float mV = std::max(10.f, L.H * 0.022f);
     float top = mV, bottom = L.H - mV;
+    // Road views are about the picture: tighter gaps between rhythm, road and now playing.
+    const float gs = L.road ? L.gapS * 0.55f : L.gapS;
 
     // Now-playing panel: 14 dot rows plus a one-dot frame.
     L.showMarquee = s.marquee != 0;
@@ -93,7 +95,7 @@ Renderer::Layout Renderer::layout(const Analyzer& a, const Settings& s) const {
         L.mqX0 = (L.W - L.mqCols * L.mqPitch) / 2.f;
         if (s.marquee == 2) {
             L.mqY0 = bottom - mqH + L.mqPitch;
-            bottom -= mqH + L.gapS;
+            bottom -= mqH + gs;
         }
     }
 
@@ -115,20 +117,27 @@ Renderer::Layout Renderer::layout(const Analyzer& a, const Settings& s) const {
     }
 
     // Spectrum / road: label row above, frequency labels below.
-    L.specBot = (!L.road && s.showVu ? vuTop - L.gapS : bottom) - L.lab;
+    const bool bottomLabels = !(L.road && s.view == 2);   // road B has no frequency labels
+    L.specBot = (!L.road && s.showVu ? vuTop - L.gapS : bottom) - (bottomLabels ? L.lab : L.fs * 0.5f);
     const float fullTop = top + L.lab;
     const bool mqTop = L.showMarquee && s.marquee == 1;
-    const float full = L.specBot - fullTop - (mqTop ? mqH + L.gapS : 0.f);
+    const float full = L.specBot - fullTop - (mqTop ? mqH + gs : 0.f);
     const bool shrink = L.road ? s.trace : s.compact;
-    L.specTop = L.specBot - (shrink ? (L.road ? 0.78f : 0.7f) : 1.f) * full;
-    const float mqBoxTop = L.specTop - L.lab - L.gapS - mqH;
+    if (L.road && shrink) {
+        // Rhythm box 20% taller than the v0.6 layout gave it; the road takes the rest.
+        const float trH = 1.2f * (0.22f * full - L.lab - L.gapS);
+        L.specTop = fullTop + trH + gs + (mqTop ? mqH + gs : 0.f) + L.lab;
+    } else {
+        L.specTop = L.specBot - (shrink ? 0.7f : 1.f) * full;
+    }
+    const float mqBoxTop = L.specTop - L.lab - gs - mqH;
     if (mqTop) L.mqY0 = mqBoxTop + L.mqPitch;
     L.showTrace = false;
     if (shrink && s.trace) {
         L.trX0 = L.pad;
         L.trX1 = L.W - L.pad - L.fs * 7.f;
         L.trY0 = top + L.lab;
-        L.trY1 = (mqTop ? mqBoxTop : L.specTop - L.lab) - L.gapS;
+        L.trY1 = (mqTop ? mqBoxTop : L.specTop - L.lab) - gs;
         if (L.trY1 - L.trY0 > L.fs * 3.f) L.showTrace = true;
     }
 
@@ -262,19 +271,126 @@ void Renderer::buildRoadMeshes(const Layout& L, const Analyzer& a, int view) {
         for (int i = 0; i < vuSlatCount_; ++i) add(vuSlats_[(size_t)ch * vuSlatCount_ + i], vuSlat(L, ch, i, vuSlatCount_));
 }
 
-// Centre-line paint. Variant B: dashes slide toward the viewer, one dash per beat.
-void Renderer::drawDashes(ID2D1RenderTarget* t, const Layout& L, float phase) {
+// Centre-line paint in the theme colour with a glow that swells on beats and loud peaks.
+// Variant B: the dashes slide toward the viewer, one dash per beat.
+void Renderer::drawDashes(ID2D1RenderTarget* t, const Layout& L, float phase, float pulse) {
     const float P = 1.f / 7.f;
-    brush_->SetColor(rgb(0xE8E8E0, 0.55f));
+    pulse = std::clamp(pulse, 0.f, 1.f);
+    const UINT32 core = mix(traceColour_, 0xFFFFFF, 0.30f + 0.40f * pulse);
     for (int i = -1; i <= 7; ++i) {
         const float t0 = std::max(0.f, (i + 1.f - phase) * P), t1 = std::min(1.f, (i + 1.f - phase) * P + 0.5f * P);
         if (t1 <= t0) continue;
         const float y0 = roadY(L, t0), y1 = roadY(L, t1);
         const float scale = (L.W / 2 - roadEdge(L, (y0 + y1) / 2)) / (L.W / 2 - L.pad);
         const float hw = std::max(1.f, L.W * 0.003f * scale);
+        const float layers[2][2] = {{2.5f + 5.f * pulse, 0.06f + 0.16f * pulse}, {1.6f + 1.6f * pulse, 0.16f + 0.28f * pulse}};
+        for (const auto& ly : layers) {
+            const float gw = hw * ly[0], gy = gw * 0.6f;
+            brush_->SetColor(rgb(traceColour_, ly[1]));
+            t->FillRectangle(D2D1::RectF(L.W / 2 - gw, y1 - gy, L.W / 2 + gw, y0 + gy), brush_.get());
+        }
+        brush_->SetColor(rgb(core));
         t->FillRectangle(D2D1::RectF(std::round(L.W / 2 - hw), std::round(y1), std::round(L.W / 2 + hw), std::round(y0)),
                          brush_.get());
     }
+}
+
+// A plain rear view of a 70s muscle car at the bottom of road B: wide body, duck-tail spoiler,
+// split tail-light bars, racing stripes, a V8 plate and twin exhausts. Built once as geometry
+// in screen space; each frame only fills it. Body and stripes take the theme's main colour,
+// the tail lights its top (clip) colour.
+void Renderer::buildCar(const Layout& L) {
+    car_.clear();
+    const float cw = std::min(L.W * 0.10f, (L.specBot - L.specTop) * 0.32f), chh = cw * 1.02f;
+    const float cx = L.W / 2, base = L.specBot - L.H * 0.013f;
+    auto P = [&](float x, float y) { return D2D1::Point2F(cx + x * cw, base - y * chh); };
+    auto poly = [&](std::initializer_list<D2D1_POINT_2F> pts, UINT32 c, float alpha = 1.f, float stroke = 0.f,
+                    bool pulse = false) {
+        Com<ID2D1PathGeometry> g;
+        if (FAILED(factory_->CreatePathGeometry(g.put()))) return;
+        Com<ID2D1GeometrySink> sink;
+        if (FAILED(g->Open(sink.put()))) return;
+        auto it = pts.begin();
+        sink->BeginFigure(*it, D2D1_FIGURE_BEGIN_FILLED);
+        for (++it; it != pts.end(); ++it) sink->AddLine(*it);
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink->Close();
+        CarPart part{{}, c, alpha, stroke, pulse};
+        part.geo.reset();
+        *part.geo.put() = g.get();
+        g.get()->AddRef();
+        car_.push_back(std::move(part));
+    };
+    auto rect = [&](float x0, float y0, float x1, float y1, UINT32 c, float alpha = 1.f, bool pulse = false) {
+        poly({P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)}, c, alpha, 0.f, pulse);
+    };
+    auto ellipse = [&](float x, float y, float rx, float ry, UINT32 c, float alpha = 1.f, bool pulse = false) {
+        Com<ID2D1EllipseGeometry> g;
+        if (FAILED(factory_->CreateEllipseGeometry(D2D1::Ellipse(P(x, y), rx * cw, ry * chh), g.put()))) return;
+        CarPart part{{}, c, alpha, 0.f, pulse};
+        *part.geo.put() = g.get();
+        g.get()->AddRef();
+        car_.push_back(std::move(part));
+    };
+    const UINT32 main = traceColour_, clip = clipColour_;
+    const UINT32 body = mix(main, 0x000000, 0.58f), trim = mix(main, 0x000000, 0.40f);
+    const UINT32 stripe = mix(main, 0xFFFFFF, 0.30f);
+
+    ellipse(0, 0.0f, 1.18f, 0.09f, 0x000000, 0.85f);                 // shadow
+    for (int s : {-1, 1}) ellipse(s * 0.5f, -0.02f, 0.5f, 0.06f, clip, 0.22f, true);   // tail lights on the road
+    for (int s : {-1, 1}) {                                           // wide rear tyres with tread
+        rect(s * 0.78f, -0.02f, s * 1.07f, 0.27f, 0x161616);
+        for (int k = 0; k < 5; ++k) rect(s * 0.80f, 0.02f + k * 0.05f, s * 1.05f, 0.032f + k * 0.05f, 0x303030);
+    }
+    poly({P(-0.90f, 0.10f), P(0.90f, 0.10f), P(0.93f, 0.22f), P(-0.93f, 0.22f)}, mix(main, 0x000000, 0.70f));   // bumper
+    poly({P(-0.93f, 0.20f), P(0.93f, 0.20f), P(0.88f, 0.58f), P(-0.88f, 0.58f)}, body);                       // rear panel
+    poly({P(-0.93f, 0.20f), P(0.93f, 0.20f), P(0.88f, 0.58f), P(-0.88f, 0.58f)}, main, 0.9f,
+         std::max(1.5f, cw * 0.012f));                                                                         // outline
+    rect(-0.93f, 0.58f, 0.93f, 0.63f, trim);                                                                  // duck-tail spoiler
+    for (int s : {-1, 1}) {                                                                                    // split tail lights
+        rect(s * 0.12f, 0.34f, s * 0.88f, 0.52f, clip, 0.30f, true);
+        rect(s * 0.16f, 0.38f, s * 0.84f, 0.48f, clip);
+        for (int k = 1; k < 5; ++k) {
+            const float x = s * (0.16f + 0.136f * k);
+            rect(x - 0.006f, 0.38f, x + 0.006f, 0.48f, mix(clip, 0x000000, 0.55f));
+        }
+    }
+    rect(-0.15f, 0.26f, 0.15f, 0.36f, 0x0E0E0E);                                                              // plate
+    poly({P(-0.64f, 0.63f), P(0.64f, 0.63f), P(0.44f, 0.95f), P(-0.44f, 0.95f)}, body);                        // cabin
+    poly({P(-0.53f, 0.67f), P(0.53f, 0.67f), P(0.38f, 0.90f), P(-0.38f, 0.90f)}, 0x080A09);                    // rear window
+    poly({P(-0.48f, 0.70f), P(-0.455f, 0.70f), P(-0.285f, 0.87f), P(-0.31f, 0.87f)}, mix(main, 0x000000, 0.65f));   // glint
+    for (float x0 : {-0.15f, 0.05f}) {                                                                         // racing stripes
+        rect(x0, 0.48f, x0 + 0.10f, 0.58f, stripe);
+        rect(x0 * 0.7f, 0.90f, (x0 + 0.10f) * 0.7f, 0.95f, stripe);
+    }
+    for (int s : {-1, 1}) {                                                                                    // twin exhausts
+        ellipse(s * 0.56f, 0.15f, 0.047f, 0.03f, 0x3C3C3C);
+        ellipse(s * 0.56f, 0.15f, 0.026f, 0.016f, 0x050505);
+    }
+    const D2D1_POINT_2F a = P(-0.15f, 0.36f), b = P(0.15f, 0.26f);
+    carPlate_ = D2D1::RectF(a.x, a.y, b.x, b.y);
+    carDip_ = chh * 0.025f;
+}
+
+void Renderer::drawCar(const Layout& L, float pulse) {
+    if (car_.empty()) return;
+    pulse = std::clamp(pulse, 0.f, 1.f);
+    rt_->SetTransform(D2D1::Matrix3x2F::Translation(0, carDip_ * pulse));   // the suspension dips on a hit
+    rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    for (const CarPart& p : car_) {
+        const float alpha = p.pulse ? std::min(1.f, p.alpha * (0.6f + 1.4f * pulse)) : p.alpha;
+        brush_->SetColor(rgb(p.colour, alpha));
+        if (p.stroke > 0) rt_->DrawGeometry(p.geo.get(), brush_.get(), p.stroke);
+        else rt_->FillGeometry(p.geo.get(), brush_.get());
+    }
+    if (plateFont_) {
+        brush_->SetColor(rgb(traceColour_));
+        plateFont_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        rt_->DrawText(L"V8", 2, plateFont_.get(), carPlate_, brush_.get());
+    }
+    rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    rt_->SetTransform(D2D1::Matrix3x2F::Identity());
+    (void)L;
 }
 
 void Renderer::drawRoad(const Analyzer& a, const Settings& s, const Layout& L) {
@@ -300,7 +416,10 @@ void Renderer::drawRoad(const Analyzer& a, const Settings& s, const Layout& L) {
             }
         }
     }
-    if (s.view == 2) drawDashes(rt_.get(), L, a.dashPhase);
+    if (s.view == 2) {
+        drawDashes(rt_.get(), L, a.dashPhase, a.beatPulse);
+        if (s.roadCar) drawCar(L, a.beatPulse);
+    }
     if (s.showVu && vuSlats_.size() == (size_t)2 * vuSlatCount_) {
         for (int ch = 0; ch < 2; ++ch) {
             const int on = (int)std::lround(a.vu[ch] * vuSlatCount_);
@@ -337,18 +456,12 @@ void Renderer::drawMovingRoad(const Analyzer& a, const Settings& s, const Layout
         v.push_back({q.p[0], q.p[2], q.p[3]});
     };
     const float S = 1.f + 1.f / nb, step = S / nb;   // a band slot, including one hidden slot for the wrap
-    float labelT[64];
-    int labelB[64], labels = 0;
     for (int b = 0; b < nb; ++b) {
         float f = (b + 1.f) / nb - a.roadScroll;
         f -= std::floor(f);
         const float u = f * S - step;
         const float t0 = std::max(0.f, u + 0.14f * step), t1 = std::min(1.f, u + 0.80f * step);
         if (t1 <= t0) continue;
-        if (labels < 64 && u + 0.47f * step > 0.03f && u + 0.47f * step < 0.8f) {
-            labelT[labels] = u + 0.47f * step;
-            labelB[labels++] = b;
-        }
         for (int ch = 0; ch < 2; ++ch) {
             const bool have = a.chLevel[ch].size() == (size_t)nb;
             const int on = have ? (int)std::lround(a.chLevel[ch][b] * cells) : 0;
@@ -379,15 +492,6 @@ void Renderer::drawMovingRoad(const Analyzer& a, const Settings& s, const Layout
             brush_->SetColor(rgb(byFrequency_ ? bandColour_[g] : rowColour_[g], alpha[kind]));
             rt_->FillMesh(mesh.get(), brush_.get());
         }
-    // Frequency labels ride along beside the left road edge
-    brush_->SetColor(rgb(traceColour_, 0.55f));
-    const int every = nb > 20 ? 3 : 2;
-    for (int i = 0; i < labels; ++i) {
-        if (labelB[i] % every) continue;
-        const float y = roadY(L, labelT[i]);
-        text(rt_.get(), a.bandLabel(labelB[i]), roadEdge(L, y) - L.fs * 0.4f - 200, y - L.fs * 0.75f, 200,
-             DWRITE_TEXT_ALIGNMENT_TRAILING);
-    }
 }
 
 void Renderer::drawToast(const Layout& L, float dt) {
@@ -562,7 +666,25 @@ void Renderer::drawNeedles(const Analyzer& a, const Layout& L) {
 
 // ---- Dot-matrix now-playing display ---------------------------------------------------------
 
-void Renderer::setMarqueeText(const std::wstring& textIn) {
+// Drop accent marks ("Sơn Tùng" -> "Son Tung"): they don't fit a coarse dot matrix.
+static std::wstring stripAccents(const std::wstring& in) {
+    if (in.empty()) return in;
+    std::wstring out;
+    const int n = FoldStringW(MAP_COMPOSITE, in.c_str(), (int)in.size(), nullptr, 0);
+    std::wstring dec(n > 0 ? n : 0, L'\0');
+    if (n <= 0 || FoldStringW(MAP_COMPOSITE, in.c_str(), (int)in.size(), &dec[0], n) <= 0) dec = in;
+    out.reserve(dec.size());
+    for (wchar_t c : dec) {
+        if (c >= 0x0300 && c <= 0x036F) continue;   // combining marks
+        if (c == 0x0111) c = L'd';                  // đ
+        else if (c == 0x0110) c = L'D';             // Đ
+        out.push_back(c);
+    }
+    return out;
+}
+
+void Renderer::setMarqueeText(const std::wstring& raw) {
+    const std::wstring textIn = stripAccents(raw);
     if (textIn == mqText_) return;
     mqText_ = textIn;
     mqMask_.clear();
@@ -653,7 +775,7 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
     }
     if (L.showTrace)
         makeFont(dwrite_.get(), bpmFont_, std::min(L.trY1 - L.trY0, L.fs * 6.f) * 0.6f, DWRITE_FONT_WEIGHT_BOLD, true);
-    marginScale_ = s.view == 2 ? 3.4f : 1.2f;
+    marginScale_ = 1.6f;
     vuReverse_ = s.roadVuReverse;
     roadMoves_ = s.roadMoves;
     capGap_ = L.fs * 0.15f;
@@ -677,11 +799,17 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
         vuColour_[i] = p.at(vf);
     }
     traceColour_ = p.at(p.byFrequency ? 0.5f : 0.f);
+    clipColour_ = p.stops.empty() ? 0xFF3B2F : p.stops.back().rgb;
     lampColour_ = mix(p.at(p.byFrequency ? 0.3f : 0.f), 0xFFF4D8, 0.30f);
     const D2D1_COLOR_F label = rgb(traceColour_, 0.55f);
     auto ghost = [&](UINT32 c) { return rgb(c, 0.075f); };
 
     if (L.road) buildRoadMeshes(L, a, s.view);
+    car_.clear();
+    if (L.road && s.view == 2 && s.roadCar) {
+        buildCar(L);
+        makeFont(dwrite_.get(), plateFont_, std::max(7.f, std::abs(carPlate_.bottom - carPlate_.top) * 0.85f), DWRITE_FONT_WEIGHT_BOLD, true);
+    }
     else { roadSegs_.clear(); vuSlats_.clear(); }
 
     Com<ID2D1BitmapRenderTarget> bt;
@@ -743,7 +871,7 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
                     fillQuad(bt.get(), vuSlat(L, ch, i, vuSlatCount_));
                 }
         bt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-        if (s.view == 1) drawDashes(bt.get(), L, 0.f);   // variant A: painted line stays still
+        if (s.view == 1) drawDashes(bt.get(), L, 0.f, 0.2f);   // variant A: painted line stays still
 
         brush_->SetColor(label);
         text(bt.get(), s.showVu ? L"LEFT   VU" : L"LEFT", L.pad, L.specTop - L.lab, 400, DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -760,17 +888,6 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
                     const float cx = laneX(L, L.specBot, (b + 0.5f) / nb, ch);
                     text(bt.get(), a.bandLabel(b), cx - 60, L.specBot + L.fs * 0.35f, 120, DWRITE_TEXT_ALIGNMENT_CENTER);
                 }
-            }
-        } else if (!moving) {
-            // Frequencies beside the left road edge, bass nearest
-            const float minDy = L.fs * 1.3f;
-            float lastY = 1e9f;
-            for (int b = 0; b < nb; ++b) {
-                const float y = (roadY(L, (b + 0.14f) / nb) + roadY(L, (b + 0.80f) / nb)) / 2;
-                if (lastY - y < minDy) continue;
-                lastY = y;
-                const float x = roadEdge(L, y) - L.fs * 0.4f;
-                text(bt.get(), a.bandLabel(b), x - 200, y - L.fs * 0.75f, 200, DWRITE_TEXT_ALIGNMENT_TRAILING);
             }
         }
     }
@@ -864,7 +981,7 @@ void Renderer::lit(float x, float y, float w, float h, UINT32 c) {
 void Renderer::drawTrace(const Analyzer& a, const Layout& L) {
     const int N = Analyzer::kTrace, head = a.traceHead, gapN = N / 30;
     const float w = L.trX1 - L.trX0, base = (L.trY0 + L.trY1) * 0.5f, amp = (L.trY1 - L.trY0) * 0.47f;
-    const float lw = std::max(1.5f, L.H * 0.0025f);
+    const float lw = std::max(2.5f, L.H * 0.0042f);   // thicker line, easier to see across a room
     auto pt = [&](int i) { return D2D1::Point2F(L.trX0 + w * i / (N - 1), base - a.trace[i] * amp); };
     for (int pass = 0; pass < 2; ++pass) {
         for (int i = 0; i < N - 1; ++i) {

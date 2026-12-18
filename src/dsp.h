@@ -24,6 +24,7 @@ public:
     std::vector<float> level, peak;               // mono (normal mode)
     std::vector<float> chLevel[2], chPeak[2];     // left and right channel (road mode)
     float dashPhase = 0;                          // road centre-line animation, 0..1 per dash
+    float beatPulse = 0;                          // 1 on a beat or a loud peak, fading to 0 (road glow, car)
     float roadScroll = 0;                         // road B travel, 0..1 = one road length
     float vu[2] = {0, 0}, vuPeak[2] = {0, 0};
 
@@ -65,5 +66,6 @@ private:
     int   onsetHead_ = 0, lowConfidence_ = 0;
     float onsetAcc_ = 0, tempoTimer_ = 0, lastSound_ = -10, soundStart_ = 0, confidence_ = 0;
     float fluxPeak_ = 0, fluxMean_ = 0, resPos_ = 0, resVel_ = 0, resPeak_ = 0, resDc_ = 0;
+    float sinceBeat_ = 1;
     float traceAcc_ = 0, traceLast_ = 0, time_ = 0;
 };

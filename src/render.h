@@ -67,7 +67,9 @@ private:
     bool makeMesh(const Quad& q, Com<ID2D1Mesh>& out);
     void buildRoadMeshes(const Layout& L, const Analyzer& a, int view);
     void drawRoad(const Analyzer& a, const Settings& s, const Layout& L);
-    void drawDashes(ID2D1RenderTarget* t, const Layout& L, float phase);
+    void drawDashes(ID2D1RenderTarget* t, const Layout& L, float phase, float pulse);
+    void buildCar(const Layout& L);
+    void drawCar(const Layout& L, float pulse);
 
     // Analog meters
     float meterX(const Meter& m, float pos) const;
@@ -89,7 +91,7 @@ private:
     Com<ID2D1Bitmap> bg_;
     bool bgValid_ = false;
     unsigned bgKey_ = ~0u;
-    UINT32 traceColour_ = 0x3DFF6E, lampColour_ = 0xFFB020;
+    UINT32 traceColour_ = 0x3DFF6E, lampColour_ = 0xFFB020, clipColour_ = 0xFF3B2F;
     std::vector<UINT32> rowColour_, bandColour_, vuColour_;
     bool byFrequency_ = false;
     float fontSize_ = 0;
@@ -108,6 +110,17 @@ private:
     float marginScale_ = 1.2f;   // road VU wedge distance from the road edge, in font heights
     float capGap_ = 4.f;
     bool vuReverse_ = false, roadMoves_ = true;
+    struct CarPart {
+        Com<ID2D1Geometry> geo;
+        UINT32 colour;
+        float alpha;
+        float stroke;   // 0 = fill, else outline width
+        bool pulse;     // brightens on beats (tail-light glow)
+    };
+    std::vector<CarPart> car_;
+    D2D1_RECT_F carPlate_{};
+    float carDip_ = 0;
+    Com<IDWriteTextFormat> plateFont_;
     std::wstring toast_;
     float toastLeft_ = 0;
     std::vector<std::vector<D2D1_TRIANGLE>> groupTris_;   // moving road: [kind][colour group], rebuilt each frame

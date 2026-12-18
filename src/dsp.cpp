@@ -329,6 +329,13 @@ void Analyzer::process(const float* l, const float* r, int rate, bool silent, fl
     fluxPeak_ = std::max(fluxPeak_ * std::exp(-dt / 6.f), flux);
     fluxMean_ = approach(fluxMean_, flux, dt, 0.4f);
     const float drive = fluxPeak_ > 1e-4f ? std::max(0.f, flux - fluxMean_) / fluxPeak_ : 0.f;
+
+    // Beat pulse for the road glow and the car: a strong hit, or either VU above -3.
+    beatPulse *= std::exp(-dt * 5.f);
+    sinceBeat_ += dt;
+    if (!silent && drive > 0.45f && sinceBeat_ > 0.18f) { beatPulse = std::max(beatPulse, std::min(1.f, 0.5f + drive)); sinceBeat_ = 0; }
+    const float loud = std::max(vu[0], vu[1]) - vuPosition(-3.f);
+    if (!silent && loud > 0) beatPulse = std::max(beatPulse, std::min(0.8f, 0.35f + loud * 3.f));   // beats still punch above it
     const float w0 = 2.f * kPi * 6.f, zeta = 0.22f;
     for (float t = 0; t < dt; t += 0.002f) {
         const float h = std::min(0.002f, dt - t);
