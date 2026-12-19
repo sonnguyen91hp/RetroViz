@@ -160,7 +160,11 @@ Renderer::Layout Renderer::layout(const Analyzer& a, const Settings& s) const {
     }
 
     if (L.road) {
-        L.roadTopHalf = L.W * 0.17f;
+        // Near-parallel road edges, about 82 degrees from the horizon, with a column kept beside
+        // the road for each VU meter.
+        const float side = s.showVu ? L.W * 0.07f : 0.f;
+        L.roadBotHalf = L.W / 2 - L.pad - side;
+        L.roadTopHalf = std::max(L.W * 0.08f, L.roadBotHalf - (L.specBot - L.specTop) * 0.1405f);   // cot(82 deg)
         L.centreGap = L.W * 0.03f;
         L.roadRows = std::clamp((int)std::lround((L.specBot - L.specTop) / (L.H / 40.f)), 10, 24);   // A: depth rows
         L.roadSegs = 14;                                                                              // B: across a lane
@@ -177,13 +181,13 @@ float Renderer::roadY(const Layout& L, float t) const {
 
 float Renderer::roadEdge(const Layout& L, float y) const {
     const float u = std::clamp((L.specBot - y) / (L.specBot - L.specTop), 0.f, 1.f);
-    const float half = (L.W / 2 - L.pad) + u * (L.roadTopHalf - (L.W / 2 - L.pad));
+    const float half = L.roadBotHalf + u * (L.roadTopHalf - L.roadBotHalf);
     return L.W / 2 - half;
 }
 
 float Renderer::laneX(const Layout& L, float y, float frac, int ch) const {
     const float edge = roadEdge(L, y);
-    const float scale = (L.W / 2 - edge) / (L.W / 2 - L.pad);
+    const float scale = (L.W / 2 - edge) / L.roadBotHalf;
     const float inner = L.W / 2 - L.centreGap / 2 * scale;
     const float x = edge + frac * (inner - edge);
     return ch ? L.W - x : x;
@@ -203,9 +207,9 @@ Renderer::Quad Renderer::roadCell(const Layout& L, int ch, float f0, float f1, f
 Renderer::Quad Renderer::vuSlat(const Layout& L, int ch, int i, int n) const {
     if (vuReverse_) i = n - 1 - i;   // low level at the wide top, filling down toward the tip
     const float Hr = L.specBot - L.specTop;
-    const float span = L.W / 2 - L.pad - L.roadTopHalf;
+    const float side = L.W / 2 - L.pad - L.roadBotHalf, dx = std::max(1.f, L.roadBotHalf - L.roadTopHalf);
     const float mg = L.fs * marginScale_;   // room between the wedge and the road edge
-    const float u0 = std::min(0.9f, mg / span + 0.04f);
+    const float u0 = std::clamp((mg + L.fs * 0.5f - side) / dx, 0.02f, 0.9f);   // where the wedge is wide enough
     auto yAt = [&](float u) { return L.specBot - u * Hr; };
     const float ua = u0 + (1.f - u0) * i / n, ub = u0 + (1.f - u0) * (i + 0.62f) / n;
     const float ya = yAt(ua), yb = yAt(ub);
@@ -287,7 +291,7 @@ void Renderer::drawDashes(ID2D1RenderTarget* t, const Layout& L, float phase, fl
         const float t0 = std::max(0.f, (i + 1.f - phase) * P), t1 = std::min(1.f, (i + 1.f - phase) * P + 0.5f * P);
         if (t1 <= t0) continue;
         const float y0 = roadY(L, t0), y1 = roadY(L, t1);
-        const float scale = (L.W / 2 - roadEdge(L, (y0 + y1) / 2)) / (L.W / 2 - L.pad);
+        const float scale = (L.W / 2 - roadEdge(L, (y0 + y1) / 2)) / L.roadBotHalf;
         const float hw = std::max(1.f, L.W * 0.003f * scale);
         const float layers[2][2] = {{2.5f + 5.f * pulse, 0.06f + 0.16f * pulse}, {1.6f + 1.6f * pulse, 0.16f + 0.28f * pulse}};
         for (const auto& ly : layers) {
@@ -817,8 +821,8 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
         bt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         brush_->SetColor(rgb(traceColour_, 0.025f));
         Quad road;
-        road.p[0] = D2D1::Point2F(L.pad, L.specBot);
-        road.p[1] = D2D1::Point2F(L.W - L.pad, L.specBot);
+        road.p[0] = D2D1::Point2F(L.W / 2 - L.roadBotHalf, L.specBot);
+        road.p[1] = D2D1::Point2F(L.W / 2 + L.roadBotHalf, L.specBot);
         road.p[2] = D2D1::Point2F(L.W / 2 + L.roadTopHalf, L.specTop);
         road.p[3] = D2D1::Point2F(L.W / 2 - L.roadTopHalf, L.specTop);
         fillQuad(bt.get(), road);

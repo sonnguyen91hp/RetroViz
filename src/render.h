@@ -41,7 +41,7 @@ private:
         Meter meter[2];
         bool road;
         int roadRows, roadSegs;         // A: rows along depth; B: segments across each lane
-        float roadTopHalf, centreGap;
+        float roadTopHalf, roadBotHalf, centreGap;
         bool showMarquee;
         float mqX0, mqY0, mqPitch;
         int mqCols;
