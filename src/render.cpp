@@ -17,7 +17,6 @@ UINT32 mix(UINT32 a, UINT32 b, float t) {
     return ch(16) | ch(8) | ch(0);
 }
 constexpr UINT32 kGlass = 0x040605;
-constexpr float kDepthK = 1.6f;   // road perspective: higher = far segments squeeze more
 
 // Row of the peak dot, or -1 when hidden (flown off the top in fly-up mode).
 int peakRow(float peak, int rows, int style) {
@@ -160,11 +159,14 @@ Renderer::Layout Renderer::layout(const Analyzer& a, const Settings& s) const {
     }
 
     if (L.road) {
-        // Steep road edges, about 75 degrees from the horizon, with a column kept beside
+        // Steep road edges, about 71 degrees from the horizon, with a column kept beside
         // the road for each VU meter.
         const float side = s.showVu ? L.W * 0.07f : 0.f;
         L.roadBotHalf = L.W / 2 - L.pad - side;
-        L.roadTopHalf = std::max(L.W * 0.08f, L.roadBotHalf - (L.specBot - L.specTop) * 0.268f);   // cot(75 deg)
+        L.roadTopHalf = std::max(L.W * 0.08f, L.roadBotHalf - (L.specBot - L.specTop) * 0.3443f);   // cot(71 deg)
+        // Depth spacing from the same perspective as the edges: the far end is topHalf/botHalf
+        // the size of the near end, so strips shrink and slow down at exactly that rate.
+        L.depthK = L.roadBotHalf / L.roadTopHalf - 1.f;
         L.centreGap = L.W * 0.03f;
         L.roadRows = std::clamp((int)std::lround((L.specBot - L.specTop) / (L.H / 40.f)), 10, 24);   // A: depth rows
         L.roadSegs = 14;                                                                              // B: across a lane
@@ -175,7 +177,8 @@ Renderer::Layout Renderer::layout(const Analyzer& a, const Settings& s) const {
 // ---- Road geometry -------------------------------------------------------------------------
 
 float Renderer::roadY(const Layout& L, float t) const {
-    const float d = (1.f - 1.f / (1.f + kDepthK * t)) / (1.f - 1.f / (1.f + kDepthK));
+    const float k = std::max(0.01f, L.depthK);
+    const float d = (1.f - 1.f / (1.f + k * t)) / (1.f - 1.f / (1.f + k));
     return L.specBot - d * (L.specBot - L.specTop);
 }
 
@@ -203,22 +206,56 @@ Renderer::Quad Renderer::roadCell(const Layout& L, int ch, float f0, float f1, f
     return q;
 }
 
-// LED slat i (0 = the narrow tip) of the VU wedge beside the far end of the road.
+// The VU meters are a raised pavement beside the road. Slat i (0 = nearest) is a slab whose top
+// sits a kerb-height above the road; below its inner end a kerb face drops to the road edge.
+float Renderer::kerbH(const Layout& L, float y) const {
+    const float scale = (L.W / 2 - roadEdge(L, y)) / L.roadBotHalf;
+    return L.H * 0.0417f * scale;   // ~45 px near you at 1080p, shrinking with distance
+}
+
+static void slatSpan(float specBot, float specTop, int i, int n, float& ya, float& yb) {
+    const float Hr = specBot - specTop;
+    const float ua = 0.94f * i / n, ub = 0.94f * (i + 0.62f) / n;   // leave room for the kerb at the top
+    ya = specBot - ua * Hr;
+    yb = specBot - ub * Hr;
+}
+
 Renderer::Quad Renderer::vuSlat(const Layout& L, int ch, int i, int n) const {
-    if (vuReverse_) i = n - 1 - i;   // low level at the wide top, filling down toward the tip
-    const float Hr = L.specBot - L.specTop;
-    const float side = L.W / 2 - L.pad - L.roadBotHalf, dx = std::max(1.f, L.roadBotHalf - L.roadTopHalf);
-    const float mg = L.fs * marginScale_;   // room between the wedge and the road edge
-    const float u0 = std::clamp((mg + L.fs * 0.5f - side) / dx, 0.02f, 0.9f);   // where the wedge is wide enough
-    auto yAt = [&](float u) { return L.specBot - u * Hr; };
-    const float ua = u0 + (1.f - u0) * i / n, ub = u0 + (1.f - u0) * (i + 0.62f) / n;
-    const float ya = yAt(ua), yb = yAt(ub);
-    auto xr = [&](float y) { return roadEdge(L, y) - mg; };
+    if (vuReverse_) i = n - 1 - i;   // low level at the far end, filling toward you
+    float ya, yb;
+    slatSpan(L.specBot, L.specTop, i, n, ya, yb);
+    const float ha = kerbH(L, ya), hb = kerbH(L, yb);
     Quad q;
-    q.p[0] = D2D1::Point2F(L.pad, ya);
-    q.p[1] = D2D1::Point2F(std::max(L.pad + 1.f, xr(ya)), ya);
-    q.p[2] = D2D1::Point2F(std::max(L.pad + 1.f, xr(yb)), yb);
-    q.p[3] = D2D1::Point2F(L.pad, yb);
+    q.p[0] = D2D1::Point2F(L.pad, ya - ha);
+    q.p[1] = D2D1::Point2F(roadEdge(L, ya), ya - ha);
+    q.p[2] = D2D1::Point2F(roadEdge(L, yb), yb - hb);
+    q.p[3] = D2D1::Point2F(L.pad, yb - hb);
+    if (ch)
+        for (auto& p : q.p) p.x = L.W - p.x;
+    return q;
+}
+
+// The kerb face below slat i, or (line = true) the bright kerb line down its middle.
+Renderer::Quad Renderer::kerbFace(const Layout& L, int ch, int i, int n, bool line) const {
+    if (vuReverse_) i = n - 1 - i;
+    float ya, yb;
+    slatSpan(L.specBot, L.specTop, i, n, ya, yb);
+    const float ha = kerbH(L, ya), hb = kerbH(L, yb);
+    const float xa = roadEdge(L, ya), xb = roadEdge(L, yb);
+    Quad q;
+    if (line) {
+        const float xm = (xa + xb) / 2, w = std::max(1.5f, L.W * 0.0012f), ym = (ya + yb) / 2, hm = (ha + hb) / 2;
+        q.p[0] = D2D1::Point2F(xm - w, ym - hm);
+        q.p[1] = D2D1::Point2F(xm + w, ym - hm);
+        q.p[2] = D2D1::Point2F(xm + w, ym);
+        q.p[3] = D2D1::Point2F(xm - w, ym);
+    } else {
+        const float d = std::max(2.f, L.W * 0.0012f);
+        q.p[0] = D2D1::Point2F(xb, yb - hb);
+        q.p[1] = D2D1::Point2F(xa, ya - ha);
+        q.p[2] = D2D1::Point2F(xa + d, ya);
+        q.p[3] = D2D1::Point2F(xb + d, yb);
+    }
     if (ch)
         for (auto& p : q.p) p.x = L.W - p.x;
     return q;
@@ -277,8 +314,40 @@ void Renderer::buildRoadMeshes(const Layout& L, const Analyzer& a, int view) {
             }
     vuSlats_.clear();
     vuSlats_.resize((size_t)2 * vuSlatCount_);
+    vuKerbs_.clear();
+    vuKerbs_.resize((size_t)2 * vuSlatCount_);
     for (int ch = 0; ch < 2; ++ch)
-        for (int i = 0; i < vuSlatCount_; ++i) add(vuSlats_[(size_t)ch * vuSlatCount_ + i], vuSlat(L, ch, i, vuSlatCount_));
+        for (int i = 0; i < vuSlatCount_; ++i) {
+            add(vuSlats_[(size_t)ch * vuSlatCount_ + i], vuSlat(L, ch, i, vuSlatCount_));
+            Seg& k = vuKerbs_[(size_t)ch * vuSlatCount_ + i];
+            makeMesh(kerbFace(L, ch, i, vuSlatCount_, false), k.body);
+            makeMesh(kerbFace(L, ch, i, vuSlatCount_, true), k.glow);
+        }
+
+    // Far-end haze: a faint mist of the theme colour over the far 30% of the road, strongest at the end.
+    hazeGeo_.reset();
+    hazeBrush_.reset();
+    const float yh = roadY(L, 0.7f);
+    Quad hq;
+    hq.p[0] = D2D1::Point2F(roadEdge(L, yh), yh);
+    hq.p[1] = D2D1::Point2F(L.W - roadEdge(L, yh), yh);
+    hq.p[2] = D2D1::Point2F(L.W / 2 + L.roadTopHalf, L.specTop);
+    hq.p[3] = D2D1::Point2F(L.W / 2 - L.roadTopHalf, L.specTop);
+    if (SUCCEEDED(factory_->CreatePathGeometry(hazeGeo_.put()))) {
+        Com<ID2D1GeometrySink> sink;
+        if (SUCCEEDED(hazeGeo_->Open(sink.put()))) {
+            sink->BeginFigure(hq.p[0], D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLines(hq.p + 1, 3);
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink->Close();
+        }
+    }
+    D2D1_GRADIENT_STOP st[2] = {{0.f, rgb(traceColour_, 0.f)}, {1.f, rgb(traceColour_, 0.13f)}};
+    Com<ID2D1GradientStopCollection> coll;
+    rt_->CreateGradientStopCollection(st, 2, coll.put());
+    if (coll)
+        rt_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, yh), D2D1::Point2F(0, L.specTop)),
+                                       coll.get(), hazeBrush_.put());
 }
 
 // Centre-line paint in the theme colour with a glow that swells on beats and loud peaks.
@@ -389,13 +458,14 @@ void Renderer::drawCar(const Layout& L, float pulse) {
 
 void Renderer::drawRoad(const Analyzer& a, const Settings& s, const Layout& L) {
     const int nb = a.bandCount(), view = s.view, cells = view == 1 ? L.roadRows : L.roadSegs;
-    auto litMesh = [&](const Seg& sg, UINT32 c) {
+    auto litMesh = [&](const Seg& sg, UINT32 c, float haze = 0.f) {
         if (!sg.body) return;
-        brush_->SetColor(rgb(c, 0.16f));
+        brush_->SetColor(rgb(c, 0.16f + 0.12f * haze));
         if (sg.glow) rt_->FillMesh(sg.glow.get(), brush_.get());
-        brush_->SetColor(rgb(c));
+        brush_->SetColor(rgb(c, 1.f - 0.38f * haze));
         rt_->FillMesh(sg.body.get(), brush_.get());
     };
+    auto hazeAt = [](float t) { return std::clamp((t - 0.7f) / 0.3f, 0.f, 1.f); };
     const bool moving = s.view == 2 && s.roadMoves;
     if (moving) drawMovingRoad(a, s, L);
     for (int ch = 0; ch < 2 && !moving && roadSegs_.size() == (size_t)2 * nb * cells; ++ch) {
@@ -406,9 +476,15 @@ void Renderer::drawRoad(const Analyzer& a, const Settings& s, const Layout& L) {
             for (int j = 0; j < cells; ++j) {
                 const bool isPeak = s.showPeaks && j == pk && a.chPeak[ch][b] > 0.03f;
                 if (j >= on && !isPeak) continue;
-                litMesh(roadSegs_[((size_t)ch * nb + b) * cells + j], byFrequency_ ? bandColour_[b] : rowColour_[j]);
+                const float t = view == 1 ? (j + 0.44f) / cells : (b + 0.47f) / nb;
+                litMesh(roadSegs_[((size_t)ch * nb + b) * cells + j], byFrequency_ ? bandColour_[b] : rowColour_[j], hazeAt(t));
             }
         }
+    }
+    if (hazeGeo_ && hazeBrush_) {
+        rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        rt_->FillGeometry(hazeGeo_.get(), hazeBrush_.get());
+        rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
     }
     if (s.view == 2) {
         drawDashes(rt_.get(), L, a.dashPhase, a.beatPulse);
@@ -421,6 +497,9 @@ void Renderer::drawRoad(const Analyzer& a, const Settings& s, const Layout& L) {
             for (int i = 0; i < vuSlatCount_; ++i) {
                 if (i >= on && !(s.showPeaks && i == pk && a.vuPeak[ch] > 0.03f)) continue;
                 litMesh(vuSlats_[(size_t)ch * vuSlatCount_ + i], vuColour_[i]);
+                const Seg& k = vuKerbs_[(size_t)ch * vuSlatCount_ + i];
+                if (k.body) { brush_->SetColor(rgb(mix(vuColour_[i], 0x000000, 0.55f))); rt_->FillMesh(k.body.get(), brush_.get()); }
+                if (k.glow) { brush_->SetColor(rgb(mix(vuColour_[i], 0xFFFFFF, 0.15f))); rt_->FillMesh(k.glow.get(), brush_.get()); }
             }
         }
     }
@@ -442,10 +521,12 @@ void Renderer::buildMesh(const std::vector<D2D1_TRIANGLE>& tris, Com<ID2D1Mesh>&
 void Renderer::drawMovingRoad(const Analyzer& a, const Settings& s, const Layout& L) {
     const int nb = a.bandCount(), cells = L.roadSegs;
     const int groups = byFrequency_ ? nb : cells;
-    groupTris_.resize((size_t)3 * groups);
+    // Three haze levels: near, far, farthest. Far cells are softer: dimmer body, wider glow.
+    groupTris_.resize((size_t)9 * groups);
     for (auto& v : groupTris_) v.clear();
+    int hz = 0;
     auto push = [&](int kind, int g, const Quad& q) {
-        auto& v = groupTris_[(size_t)kind * groups + g];
+        auto& v = groupTris_[(size_t)(kind * 3 + hz) * groups + g];
         v.push_back({q.p[0], q.p[1], q.p[2]});
         v.push_back({q.p[0], q.p[2], q.p[3]});
     };
@@ -456,6 +537,9 @@ void Renderer::drawMovingRoad(const Analyzer& a, const Settings& s, const Layout
         const float u = f * S - step;
         const float t0 = std::max(0.f, u + 0.14f * step), t1 = std::min(1.f, u + 0.80f * step);
         if (t1 <= t0) continue;
+        const float tm = (t0 + t1) / 2;
+        hz = tm > 0.85f ? 2 : tm > 0.7f ? 1 : 0;
+        const float glowK[3] = {0.35f, 0.6f, 0.9f};
         for (int ch = 0; ch < 2; ++ch) {
             const bool have = a.chLevel[ch].size() == (size_t)nb;
             const int on = have ? (int)std::lround(a.chLevel[ch][b] * cells) : 0;
@@ -466,7 +550,7 @@ void Renderer::drawMovingRoad(const Analyzer& a, const Settings& s, const Layout
                 const bool isPeak = have && s.showPeaks && j == pk && a.chPeak[ch][b] > 0.03f;
                 if (j >= on && !isPeak) { push(0, g, q); continue; }
                 const D2D1_POINT_2F c = D2D1::Point2F((q.p[0].x + q.p[2].x) / 2, (q.p[0].y + q.p[2].y) / 2);
-                const float gw = std::max(1.5f, std::min(std::fabs(q.p[1].x - q.p[0].x), std::fabs(q.p[0].y - q.p[3].y)) * 0.35f);
+                const float gw = std::max(1.5f, std::min(std::fabs(q.p[1].x - q.p[0].x), std::fabs(q.p[0].y - q.p[3].y)) * glowK[hz]);
                 Quad o;
                 for (int k = 0; k < 4; ++k)
                     o.p[k] = D2D1::Point2F(q.p[k].x + (q.p[k].x > c.x ? gw : -gw), q.p[k].y + (q.p[k].y > c.y ? gw : -gw));
@@ -475,15 +559,16 @@ void Renderer::drawMovingRoad(const Analyzer& a, const Settings& s, const Layout
             }
         }
     }
-    const float alpha[3] = {0.075f, 0.16f, 1.f};
+    const float alpha[3][3] = {{0.075f, 0.06f, 0.05f}, {0.16f, 0.22f, 0.28f}, {1.f, 0.8f, 0.62f}};
     for (int kind = 0; kind < 3; ++kind)
+        for (int h = 0; h < 3; ++h)
         for (int g = 0; g < groups; ++g) {
-            const auto& v = groupTris_[(size_t)kind * groups + g];
+            const auto& v = groupTris_[(size_t)(kind * 3 + h) * groups + g];
             if (v.empty()) continue;
             Com<ID2D1Mesh> mesh;
             buildMesh(v, mesh);
             if (!mesh) continue;
-            brush_->SetColor(rgb(byFrequency_ ? bandColour_[g] : rowColour_[g], alpha[kind]));
+            brush_->SetColor(rgb(byFrequency_ ? bandColour_[g] : rowColour_[g], alpha[kind][h]));
             rt_->FillMesh(mesh.get(), brush_.get());
         }
 }
@@ -799,7 +884,7 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
     auto ghost = [&](UINT32 c) { return rgb(c, 0.075f); };
 
     if (L.road) buildRoadMeshes(L, a, s.view);
-    else { roadSegs_.clear(); vuSlats_.clear(); }
+    else { roadSegs_.clear(); vuSlats_.clear(); vuKerbs_.clear(); hazeGeo_.reset(); hazeBrush_.reset(); }
     car_.clear();
     if (L.road && s.view == 2 && s.roadCar) buildCar(L, s.roadCar);
 
@@ -860,6 +945,8 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
                 for (int i = 0; i < vuSlatCount_; ++i) {
                     brush_->SetColor(ghost(vuColour_[i]));
                     fillQuad(bt.get(), vuSlat(L, ch, i, vuSlatCount_));
+                    brush_->SetColor(rgb(vuColour_[i], 0.05f));
+                    fillQuad(bt.get(), kerbFace(L, ch, i, vuSlatCount_, false));
                 }
         bt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
         if (s.view == 1) drawDashes(bt.get(), L, 0.f, 0.2f);   // variant A: painted line stays still
@@ -1081,6 +1168,8 @@ void Renderer::draw(const Analyzer& a, const Settings& s) {
         brush_.reset();
         roadSegs_.clear();
         vuSlats_.clear();
+        vuKerbs_.clear();
+        hazeBrush_.reset();
         rt_.reset();
         bgValid_ = false;
     }

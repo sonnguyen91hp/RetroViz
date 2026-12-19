@@ -40,6 +40,29 @@ def body(w=1.0, hip=1.0, shoulder=0.58, deck=0.62, roofW=0.40, roofY=0.93, cab=0
         ('C',(cab*w-0.02,deck+0.01),(roofW+0.10+fast,roofY-0.12),(roofW+0.03,roofY-0.03)),  # sail panel / C-pillar
         ('C',(roofW,roofY),(roofW-0.08,roofY+0.01),(0.25,roofY+0.012)),
         ('L',(0,roofY+0.015)), n=12)
+def body_high(w=1.0, hip=1.0, shoulder=0.58, deck=0.62, roofW=0.40, roofY=0.93, cab=0.62, fast=0.0, L=0.09, R=0.085):
+    """Seen from a little above: the trunk lid (L tall), the fender tops and the roof (R tall) show.
+    Returns (right-half silhouette, extra inner lines)."""
+    d2=deck+L; ry=roofY+L
+    right=path((0,0.10),
+        ('L',(0.80*w,0.10)),
+        ('C',(0.90*w,0.10),(0.97*w,0.14),(0.99*w,0.22)),
+        ('C',(1.01*w,0.30),(1.0*w*hip,0.44),(0.97*w,shoulder-0.03)),
+        ('C',(0.955*w,shoulder+0.01),(0.94*w,deck-0.01),(0.93*w,deck+0.01)),          # rear corner of the deck
+        ('C',(0.91*w,deck+0.06),(0.88*w,d2+0.06),(0.81*w,d2+0.13)),                  # fender top runs forward
+        ('C',(0.78*w,d2+0.15),(0.72*w,d2+0.155),(cab*w-0.02,d2+0.15)),               # front fender end
+        ('C',(cab*w-0.05,d2+0.20),(roofW+0.08+fast,ry-0.10),(roofW+0.03,ry-0.03)),    # C-pillar above the fenders
+        ('C',(roofW+0.02,ry+0.02),(roofW-0.01,ry+R-0.02),(roofW-0.04,ry+R)),          # roof side, going away
+        ('C',(roofW-0.10,ry+R+0.01),(0.2,ry+R+0.012),(0,ry+R+0.012)), n=12)
+    lines=[]
+    lines.append(('body',False,path((-0.93*w,deck+0.01),('C',(-0.5*w,deck+0.03),(0.5*w,deck+0.03),(0.93*w,deck+0.01)),n=14),False))   # trunk rear edge
+    lines.append(('detail',False,path((-cab*w-0.04,d2),('C',(-0.3,d2+0.012),(0.3,d2+0.012),(cab*w+0.04,d2)),n=12),False))          # trunk front edge
+    for sgn in (-1,1):
+        cp=path((cab*w+0.04,d2),('C',(cab*w+0.0,d2+0.02),(cab*w-0.02,d2+0.08),(cab*w-0.02,d2+0.15)),n=6)
+        lines.append(('body',False,[(sgn*x,y) for x,y in cp],False))                                                       # C-pillar foot
+    lines.append(('body',False,path((-(roofW+0.03),ry-0.03),('C',(-(roofW-0.05),ry+0.005),(-0.2,ry+0.012),(0,ry+0.012)),
+                                    ('C',(0.2,ry+0.012),(roofW-0.05,ry+0.005),(roofW+0.03,ry-0.03)),n=10),False))          # roof rear edge
+    return right, lines
 def window(cab=0.62, roofW=0.40, roofY=0.93, deck=0.62, fast=0.0, inset=0.06):
     y0=deck+inset*0.7; y1=roofY-inset*0.9
     xb=cab-0.10; xt=roofW-0.05
@@ -81,8 +104,8 @@ def exhaust(x,y=0.11,rx=0.055,ry=0.028): return both('detail',True,oval(-x,y,rx,
 CARS={}
 # ---- Camaro style ('69): wide hips, black tail panel with two lamps a side, twin stripes
 p=dict(w=1.0,hip=1.03,shoulder=0.57,deck=0.61,roofW=0.40,roofY=0.93,cab=0.63)
-sil=half_to_full(body(**p)); c=[('silhouette',True,sil,False),('body',True,sil,False)]
-c+=[('glass',True,window(cab=0.63,roofW=0.40,roofY=0.93,deck=0.61),False)]+interior(0.61,0.93)
+r,extra=body_high(**p); sil=half_to_full(r); c=[('silhouette',True,sil,False),('body',True,sil,False)]+extra
+c+=[('glass',True,window(cab=0.63,roofW=0.40,roofY=0.93+0.09,deck=0.61+0.09),False)]+interior(0.61+0.09,0.93+0.09)
 panel=half_to_full(path((0,0.355),('L',(0.84,0.355)),('C',(0.90,0.355),(0.91,0.37),(0.91,0.40)),('L',(0.905,0.49)),
                          ('C',(0.90,0.52),(0.88,0.53),(0.84,0.53)),('L',(0,0.53)),n=5))
 c+=[('detail',True,panel,False)]
@@ -93,9 +116,8 @@ c+=tyres()+valance()+exhaust(0.56)
 CARS['camaro']=c
 # ---- Challenger style ('70): long, flat and wide, full-width lamp bar, ducktail
 p=dict(w=1.04,hip=1.0,shoulder=0.56,deck=0.595,roofW=0.44,roofY=0.90,cab=0.66)
-sil=half_to_full(body(**p)); c=[('silhouette',True,sil,False),('body',True,sil,False)]
-c+=[('glass',True,window(cab=0.68,roofW=0.44,roofY=0.90,deck=0.595),False)]+interior(0.595,0.90)
-c+=[('body',False,path((-0.92,0.595),('C',(-0.6,0.615),(0.6,0.615),(0.92,0.595)),n=12),False)]  # ducktail lip
+r,extra=body_high(**p); sil=half_to_full(r); c=[('silhouette',True,sil,False),('body',True,sil,False)]+extra
+c+=[('glass',True,window(cab=0.68,roofW=0.44,roofY=0.90+0.09,deck=0.595+0.09),False)]+interior(0.595+0.09,0.90+0.09)
 c+=[('light',True,rrect(-0.94,0.38,-0.14,0.49,0.03),True),('light',True,rrect(0.14,0.38,0.94,0.49,0.03),True)]
 c+=[('detail',True,rrect(-0.13,0.38,0.13,0.49,0.02),False)]
 for x in (-0.54,-0.34,0.34,0.54): c+=[('light',False,[(x,0.385),(x,0.485)],False)]
@@ -104,8 +126,8 @@ c+=tyres(1.04)+valance(1.04)+both('detail',True,rrect(-0.70,0.085,-0.55,0.13,0.0
 CARS['challenger']=c
 # ---- Mustang style ('67 fastback): narrower, sloped roof, concave panel, three vertical lamps a side
 p=dict(w=0.98,hip=1.03,shoulder=0.60,deck=0.635,roofW=0.38,roofY=0.92,cab=0.58,fast=0.06)
-sil=half_to_full(body(**p)); c=[('silhouette',True,sil,False),('body',True,sil,False)]
-c+=[('glass',True,window(cab=0.58,roofW=0.38,roofY=0.92,deck=0.635,fast=0.06,inset=0.08),False)]+interior(0.635,0.92,0.08)
+r,extra=body_high(**p); sil=half_to_full(r); c=[('silhouette',True,sil,False),('body',True,sil,False)]+extra
+c+=[('glass',True,window(cab=0.58,roofW=0.38,roofY=0.92+0.09,deck=0.635+0.09,fast=0.06,inset=0.08),False)]+interior(0.635+0.09,0.92+0.09,0.08)
 panel=half_to_full(path((0,0.345),('L',(0.80,0.345)),('C',(0.86,0.345),(0.88,0.36),(0.88,0.40)),('L',(0.875,0.50)),
                          ('C',(0.87,0.54),(0.84,0.55),(0.78,0.545)),('C',(0.5,0.53),(0.2,0.525),(0,0.525)),n=6))
 c+=[('detail',True,panel,False)]

@@ -41,7 +41,7 @@ private:
         Meter meter[2];
         bool road;
         int roadRows, roadSegs;         // A: rows along depth; B: segments across each lane
-        float roadTopHalf, roadBotHalf, centreGap;
+        float roadTopHalf, roadBotHalf, centreGap, depthK;
         bool showMarquee;
         float mqX0, mqY0, mqPitch;
         int mqCols;
@@ -98,7 +98,12 @@ private:
 
     struct Seg { Com<ID2D1Mesh> body, glow; };
     std::vector<Seg> roadSegs_;   // [ch][band][cell]
-    std::vector<Seg> vuSlats_;    // [ch][slat]
+    std::vector<Seg> vuSlats_;    // [ch][slat]: slab top and its glow
+    std::vector<Seg> vuKerbs_;    // [ch][slat]: kerb face and kerb line
+    Com<ID2D1PathGeometry> hazeGeo_;
+    Com<ID2D1LinearGradientBrush> hazeBrush_;
+    Quad kerbFace(const Layout& L, int ch, int i, int n, bool line) const;
+    float kerbH(const Layout& L, float y) const;
     int vuSlatCount_ = 20;
 
     std::wstring mqText_;
