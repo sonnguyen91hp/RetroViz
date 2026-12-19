@@ -46,6 +46,21 @@ def window(cab=0.62, roofW=0.40, roofY=0.93, deck=0.62, fast=0.0, inset=0.06):
     right=path((0,y0),('L',(xb-0.06,y0)),('C',(xb,y0),(xb+0.01,y0+0.03),(xb-0.02,y0+0.07)),
                ('C',(xb-0.08+fast*0.3,y1-0.10),(xt+0.04,y1-0.02),(xt-0.02,y1)),('L',(0,y1+0.005)),n=10)
     return half_to_full(right)
+def interior(deck, roofY, inset=0.06):
+    """Seen through the rear window: the two front seat backs with headrests, and the mirror."""
+    y0=deck+inset*0.7; y1=roofY-inset*0.9; h=y1-y0
+    out=[]
+    for cxs in (-0.22,0.22):
+        w=0.10; top=y0+h*0.50
+        back=path((cxs-w,y0),('L',(cxs-w*0.95,top-0.03)),('C',(cxs-w*0.9,top+0.005),(cxs-w*0.5,top+0.01),(cxs,top+0.01)),
+                  ('C',(cxs+w*0.5,top+0.01),(cxs+w*0.9,top+0.005),(cxs+w*0.95,top-0.03)),('L',(cxs+w,y0)),n=6)
+        out.append(('glass',False,back,False))
+        out.append(('glass',True,rrect(cxs-0.05,top+0.025,cxs+0.05,top+0.025+h*0.22,0.02),False))   # headrest
+        out.append(('glass',False,[(cxs-0.025,top+0.01),(cxs-0.025,top+0.025)],False))
+        out.append(('glass',False,[(cxs+0.025,top+0.01),(cxs+0.025,top+0.025)],False))
+    out.append(('glass',False,[(0,y1),(0,y1-h*0.10)],False))                                       # mirror stem
+    out.append(('glass',True,rrect(-0.075,y1-h*0.22,0.075,y1-h*0.10,0.02),False))                  # mirror
+    return out
 def tyres(w=1.0):
     t=path((0.78*w,0.11),('L',(0.79*w,0.03)),('C',(0.79*w,0.0),(0.80*w,-0.02),(0.84*w,-0.02)),('L',(0.97*w,-0.02)),
            ('C',(1.01*w,-0.02),(1.02*w,0.0),(1.02*w,0.04)),('L',(1.015*w,0.13)),n=6)
@@ -67,7 +82,7 @@ CARS={}
 # ---- Camaro style ('69): wide hips, black tail panel with two lamps a side, twin stripes
 p=dict(w=1.0,hip=1.03,shoulder=0.57,deck=0.61,roofW=0.40,roofY=0.93,cab=0.63)
 sil=half_to_full(body(**p)); c=[('silhouette',True,sil,False),('body',True,sil,False)]
-c+=[('glass',True,window(cab=0.63,roofW=0.40,roofY=0.93,deck=0.61),False)]
+c+=[('glass',True,window(cab=0.63,roofW=0.40,roofY=0.93,deck=0.61),False)]+interior(0.61,0.93)
 panel=half_to_full(path((0,0.355),('L',(0.84,0.355)),('C',(0.90,0.355),(0.91,0.37),(0.91,0.40)),('L',(0.905,0.49)),
                          ('C',(0.90,0.52),(0.88,0.53),(0.84,0.53)),('L',(0,0.53)),n=5))
 c+=[('detail',True,panel,False)]
@@ -79,7 +94,7 @@ CARS['camaro']=c
 # ---- Challenger style ('70): long, flat and wide, full-width lamp bar, ducktail
 p=dict(w=1.04,hip=1.0,shoulder=0.56,deck=0.595,roofW=0.44,roofY=0.90,cab=0.66)
 sil=half_to_full(body(**p)); c=[('silhouette',True,sil,False),('body',True,sil,False)]
-c+=[('glass',True,window(cab=0.68,roofW=0.44,roofY=0.90,deck=0.595),False)]
+c+=[('glass',True,window(cab=0.68,roofW=0.44,roofY=0.90,deck=0.595),False)]+interior(0.595,0.90)
 c+=[('body',False,path((-0.92,0.595),('C',(-0.6,0.615),(0.6,0.615),(0.92,0.595)),n=12),False)]  # ducktail lip
 c+=[('light',True,rrect(-0.94,0.38,-0.14,0.49,0.03),True),('light',True,rrect(0.14,0.38,0.94,0.49,0.03),True)]
 c+=[('detail',True,rrect(-0.13,0.38,0.13,0.49,0.02),False)]
@@ -90,7 +105,7 @@ CARS['challenger']=c
 # ---- Mustang style ('67 fastback): narrower, sloped roof, concave panel, three vertical lamps a side
 p=dict(w=0.98,hip=1.03,shoulder=0.60,deck=0.635,roofW=0.38,roofY=0.92,cab=0.58,fast=0.06)
 sil=half_to_full(body(**p)); c=[('silhouette',True,sil,False),('body',True,sil,False)]
-c+=[('glass',True,window(cab=0.58,roofW=0.38,roofY=0.92,deck=0.635,fast=0.06,inset=0.08),False)]
+c+=[('glass',True,window(cab=0.58,roofW=0.38,roofY=0.92,deck=0.635,fast=0.06,inset=0.08),False)]+interior(0.635,0.92,0.08)
 panel=half_to_full(path((0,0.345),('L',(0.80,0.345)),('C',(0.86,0.345),(0.88,0.36),(0.88,0.40)),('L',(0.875,0.50)),
                          ('C',(0.87,0.54),(0.84,0.55),(0.78,0.545)),('C',(0.5,0.53),(0.2,0.525),(0,0.525)),n=6))
 c+=[('detail',True,panel,False)]

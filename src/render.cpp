@@ -160,11 +160,11 @@ Renderer::Layout Renderer::layout(const Analyzer& a, const Settings& s) const {
     }
 
     if (L.road) {
-        // Near-parallel road edges, about 82 degrees from the horizon, with a column kept beside
+        // Steep road edges, about 75 degrees from the horizon, with a column kept beside
         // the road for each VU meter.
         const float side = s.showVu ? L.W * 0.07f : 0.f;
         L.roadBotHalf = L.W / 2 - L.pad - side;
-        L.roadTopHalf = std::max(L.W * 0.08f, L.roadBotHalf - (L.specBot - L.specTop) * 0.1405f);   // cot(82 deg)
+        L.roadTopHalf = std::max(L.W * 0.08f, L.roadBotHalf - (L.specBot - L.specTop) * 0.268f);   // cot(75 deg)
         L.centreGap = L.W * 0.03f;
         L.roadRows = std::clamp((int)std::lround((L.specBot - L.specTop) / (L.H / 40.f)), 10, 24);   // A: depth rows
         L.roadSegs = 14;                                                                              // B: across a lane
@@ -331,7 +331,23 @@ void Renderer::buildCar(const Layout& L, int style) {
     const float wBody = std::max(2.f, cw * 0.016f), wLine = std::max(1.5f, cw * 0.011f);
 
     ellipse(0, 0.0f, 1.15f, 0.08f, 0x000000, 0.85f, false);                                   // shadow
-    for (int s : {-1, 1}) ellipse(s * 0.5f, -0.02f, 0.5f, 0.06f, clip, 0.18f, true);       // lamps on the road
+    // Tail-lamp light on the road: a trapezoid from under each lamp spreading toward you, in two
+    // layers so the edge is soft.
+    for (int s : {-1, 1})
+        for (int layer = 0; layer < 2; ++layer) {
+            const float g = layer * 0.06f;
+            Com<ID2D1PathGeometry> geo;
+            if (FAILED(factory_->CreatePathGeometry(geo.put()))) continue;
+            Com<ID2D1GeometrySink> sink;
+            if (FAILED(geo->Open(sink.put()))) continue;
+            const D2D1_POINT_2F q[4] = {P(s * (0.18f - g), 0.02f), P(s * (0.84f + g), 0.02f),
+                                        P(s * (1.00f + 2 * g), -0.09f - g), P(s * (0.06f - g), -0.09f - g)};
+            sink->BeginFigure(q[0], D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLines(q + 1, 3);
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink->Close();
+            keep(geo.get(), clip, layer ? 0.08f : 0.16f, 0.f, true);
+        }
 
     for (int i = 0; i < design.count; ++i) {
         const CarLine& ln = design.lines[i];
