@@ -35,7 +35,7 @@ also turn on **Start with Windows**.
 | R | Next view: normal spectrum, road A, road B |
 | N | Now-playing display: off, above the spectrum, at the bottom |
 | K | Analog needles: peak power (fast) or classic VU (smooth) |
-| M | Road B: muscle car on or off |
+| M | Road B car: Camaro style, Challenger style, Mustang style, or none |
 | A | Analog needle meters, or LED bars |
 | V | VU meters on or off |
 | B | 31 or 16 bands |
@@ -99,7 +99,7 @@ The spectrum becomes a road running away from you. The left lane is the left cha
 
 - **Road A:** each lane holds the bands side by side, bass at the outer edge and treble at the centre line. Bars grow away from you.
 - **Road B:** bass is nearest and treble farthest. Each band is a strip across its lane that lights from the road edge toward the centre line. The centre-line paint moves toward you, one dash per beat. With **Road B: strips travel toward you** (on by default) the strips move with the road too: each band slides toward you, leaves at the near end and comes back at the far end, so the frequencies cycle round.
-- **Road B: muscle car ahead** (M, on by default): a simple rear view of a V8 muscle car at the bottom centre, as if you are following it. Body and stripes take the palette's main colour, the tail lights its top colour; it dips and the tail lights flare on beats.
+- **Road B car** (M cycles: Camaro style, Challenger style, Mustang style, no car): an outline rear view of a classic muscle car at the bottom centre, as if you are following it. Line art only: outlines in the palette's main colour, tail lamps in its top colour; it dips and the lamps flare on beats.
 - The centre line takes the palette colour and glows; the glow swells on each beat and when the VU goes above −3.
 - **Road VU wedges: low level at the top** flips the wedges so they fill from the wide top down toward the tip.
 
@@ -131,7 +131,7 @@ from the keys or menu. Edit it while the app is closed for the finer controls:
 | View | 0 | 0 normal spectrum, 1 road A, 2 road B |
 | NowPlaying | 2 | Now-playing display: 0 off, 1 above the spectrum, 2 at the bottom |
 | RoadBMoves | 1 | Road B strips travel toward you and cycle round |
-| RoadBCar | 1 | Road B: show the muscle car |
+| RoadBCar | 1 | Road B car: 0 none, 1 Camaro style, 2 Challenger style, 3 Mustang style |
 | RoadVuReverse | 0 | 1 = road VU wedges fill from the wide top down |
 | NowPlayingSpeed | 30 | Scroll speed in dot columns per second |
 | CompactSpectrum | 0 | 1 for a 70% height spectrum |

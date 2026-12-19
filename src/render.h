@@ -68,7 +68,7 @@ private:
     void buildRoadMeshes(const Layout& L, const Analyzer& a, int view);
     void drawRoad(const Analyzer& a, const Settings& s, const Layout& L);
     void drawDashes(ID2D1RenderTarget* t, const Layout& L, float phase, float pulse);
-    void buildCar(const Layout& L);
+    void buildCar(const Layout& L, int style);
     void drawCar(const Layout& L, float pulse);
 
     // Analog meters
@@ -118,9 +118,8 @@ private:
         bool pulse;     // brightens on beats (tail-light glow)
     };
     std::vector<CarPart> car_;
-    D2D1_RECT_F carPlate_{};
     float carDip_ = 0;
-    Com<IDWriteTextFormat> plateFont_;
+    Com<ID2D1StrokeStyle> roundStroke_;
     std::wstring toast_;
     float toastLeft_ = 0;
     std::vector<std::vector<D2D1_TRIANGLE>> groupTris_;   // moving road: [kind][colour group], rebuilt each frame

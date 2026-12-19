@@ -33,7 +33,8 @@ enum Cmd : UINT {
     CMD_VIEW0 = 250,      // +view (normal, road A, road B)
     CMD_MARQUEE0 = 260,   // +now-playing position (off, top, bottom)
     CMD_BALLISTICS0 = 270,   // +analog needle ballistics (peak, VU)
-    CMD_ROADMOVE = 280, CMD_ROADVUREV, CMD_METERLED, CMD_ROADCAR,
+    CMD_ROADMOVE = 280, CMD_ROADVUREV, CMD_METERLED,
+    CMD_ROADCAR0 = 290,   // +car style (none, Camaro, Challenger, Mustang)
     CMD_MONITOR0 = 300,   // +monitor index
 };
 
@@ -275,7 +276,11 @@ void showMenu() {
     radio(views, CMD_VIEW0 + 2, L"Road B: bass near, treble far", c.view == 2);
     AppendMenuW(views, MF_SEPARATOR, 0, nullptr);
     item(views, CMD_ROADMOVE, L"Road B: strips travel toward you", c.roadMoves, c.view == 2);
-    item(views, CMD_ROADCAR, L"Road B: muscle car ahead\tM", c.roadCar, c.view == 2);
+    HMENU cars = CreatePopupMenu();
+    const wchar_t* carNames[] = {L"No car", L"Camaro style", L"Challenger style", L"Mustang style"};
+    for (int i = 0; i < 4; ++i) radio(cars, CMD_ROADCAR0 + i, carNames[i], c.roadCar == i);
+    AppendMenuW(views, MF_POPUP | (c.view == 2 ? 0 : MF_GRAYED), reinterpret_cast<UINT_PTR>(cars),
+                (std::wstring(L"Road B car: ") + carNames[std::clamp(c.roadCar, 0, 3)] + L"\tM").c_str());
     item(views, CMD_ROADVUREV, L"Road VU wedges: low level at the top", c.roadVuReverse, c.view != 0 && c.showVu);
 
     // Colour palette, one submenu per family, style shown on the right
@@ -358,6 +363,7 @@ void command(UINT id) {
     else if (id >= CMD_VIEW0 && id < CMD_VIEW0 + 3) c.view = (int)(id - CMD_VIEW0);
     else if (id >= CMD_MARQUEE0 && id < CMD_MARQUEE0 + 3) c.marquee = (int)(id - CMD_MARQUEE0);
     else if (id >= CMD_BALLISTICS0 && id < CMD_BALLISTICS0 + 2) c.meterBallistics = (int)(id - CMD_BALLISTICS0);
+    else if (id >= CMD_ROADCAR0 && id < CMD_ROADCAR0 + 4) c.roadCar = (int)(id - CMD_ROADCAR0);
     else if (id >= CMD_MONITOR0 && id < CMD_MONITOR0 + 50) {
         const auto mons = monitors();
         const size_t i = id - CMD_MONITOR0;
@@ -375,7 +381,6 @@ void command(UINT id) {
         case CMD_ANALOG: c.analogVu = true; c.showVu = true; break;
         case CMD_METERLED: c.analogVu = false; c.showVu = true; break;
         case CMD_ROADMOVE: c.roadMoves = !c.roadMoves; break;
-        case CMD_ROADCAR: c.roadCar = !c.roadCar; break;
         case CMD_ROADVUREV: c.roadVuReverse = !c.roadVuReverse; break;
         case CMD_COMPACT: c.compact = !c.compact; break;
         case CMD_TRACE:
@@ -410,7 +415,10 @@ void command(UINT id) {
         toast = c.marquee == 0 ? L"Now playing: off" : c.marquee == 1 ? L"Now playing: above the spectrum" : L"Now playing: at the bottom";
     else if (id >= CMD_BALLISTICS0 && id < CMD_BALLISTICS0 + 2)
         toast = c.meterBallistics ? L"Needles: classic VU" : L"Needles: peak power";
-    else if (id == CMD_ROADCAR) toast = c.roadCar ? L"Muscle car on" : L"Muscle car off";
+    else if (id >= CMD_ROADCAR0 && id < CMD_ROADCAR0 + 4) {
+        const wchar_t* n[] = {L"No car", L"Camaro style", L"Challenger style", L"Mustang style"};
+        toast = n[c.roadCar];
+    }
     else if (id == CMD_ROADMOVE) toast = c.roadMoves ? L"Road B strips travel toward you" : L"Road B strips stay still";
     else if (id == CMD_ROADVUREV) toast = c.roadVuReverse ? L"VU wedges: low level at the top" : L"VU wedges: low level at the tip";
     if (!toast.empty()) app.renderer.showToast(toast);
@@ -454,7 +462,7 @@ LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     else command(CMD_VIEW0 + (UINT)((app.cfg.view + 1) % 3));
                     break;
                 case 'N': command(CMD_MARQUEE0 + (UINT)((app.cfg.marquee + 1) % 3)); break;
-                case 'M': command(CMD_ROADCAR); break;
+                case 'M': command(CMD_ROADCAR0 + (UINT)((app.cfg.roadCar + 1) % 4)); break;
                 case 'K': command(CMD_BALLISTICS0 + (UINT)(1 - app.cfg.meterBallistics)); break;
                 case 'B': command(app.cfg.bands == 31 ? CMD_BANDS16 : CMD_BANDS31); break;
                 case 'V': command(CMD_VU); break;

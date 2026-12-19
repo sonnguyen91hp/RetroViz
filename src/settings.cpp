@@ -61,7 +61,7 @@ void Settings::load() {
     view        = std::clamp(readInt(ini, L"View", view), 0, 2);
     marquee     = std::clamp(readInt(ini, L"NowPlaying", marquee), 0, 2);
     roadMoves   = readInt(ini, L"RoadBMoves", roadMoves) != 0;
-    roadCar     = readInt(ini, L"RoadBCar", roadCar) != 0;
+    roadCar     = std::clamp(readInt(ini, L"RoadBCar", roadCar), 0, 3);
     roadVuReverse = readInt(ini, L"RoadVuReverse", roadVuReverse) != 0;
     meterBallistics = readInt(ini, L"MeterBallistics", meterBallistics) == 1 ? 1 : 0;
     marqueeSpeed = readFloat(ini, L"NowPlayingSpeed", marqueeSpeed);
@@ -103,7 +103,7 @@ void Settings::save() const {
     writeNum(ini, L"View", L"%.0f", view);
     writeNum(ini, L"NowPlaying", L"%.0f", marquee);
     writeNum(ini, L"RoadBMoves", L"%.0f", roadMoves ? 1 : 0);
-    writeNum(ini, L"RoadBCar", L"%.0f", roadCar ? 1 : 0);
+    writeNum(ini, L"RoadBCar", L"%.0f", roadCar);
     writeNum(ini, L"RoadVuReverse", L"%.0f", roadVuReverse ? 1 : 0);
     writeNum(ini, L"MeterBallistics", L"%.0f", meterBallistics);
     writeNum(ini, L"NowPlayingSpeed", L"%.1f", marqueeSpeed);

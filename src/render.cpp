@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cwchar>
 
+#include "cars.inc"
+
 namespace {
 D2D1_COLOR_F rgb(UINT32 c, float a = 1.f) {
     return D2D1::ColorF(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f, a);
@@ -34,6 +36,10 @@ bool Renderer::init(HWND hwnd) {
                                    reinterpret_cast<IUnknown**>(dwrite_.put()))))
         return false;
     QueryPerformanceCounter(&lastFrame_);
+    // Round caps and joins: smooth glowing lines without notches where segments meet.
+    factory_->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                                            D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
+                                nullptr, 0, roundStroke_.put());
     return createTarget();
 }
 
@@ -63,7 +69,7 @@ unsigned Renderer::bgKey(const Analyzer& a, const Settings& s) const {
     return (unsigned)s.palette | (unsigned)a.bandCount() << 8 | (unsigned)s.showVu << 16 |
            (unsigned)s.analogVu << 17 | (unsigned)s.compact << 18 | (unsigned)s.trace << 19 |
            (unsigned)s.view << 20 | (unsigned)s.marquee << 22 | (unsigned)s.meterBallistics << 24 |
-           (unsigned)s.roadMoves << 26 | (unsigned)s.roadVuReverse << 27 | (unsigned)s.roadCar << 28;
+           (unsigned)s.roadMoves << 26 | (unsigned)s.roadVuReverse << 27 | (unsigned)s.roadCar << 28;   // 2 bits
 }
 
 // Vertical stack, top to bottom:
@@ -295,80 +301,53 @@ void Renderer::drawDashes(ID2D1RenderTarget* t, const Layout& L, float phase, fl
     }
 }
 
-// A plain rear view of a 70s muscle car at the bottom of road B: wide body, duck-tail spoiler,
-// split tail-light bars, racing stripes, a V8 plate and twin exhausts. Built once as geometry
-// in screen space; each frame only fills it. Body and stripes take the theme's main colour,
-// the tail lights its top (clip) colour.
-void Renderer::buildCar(const Layout& L) {
+// Outline rear view of a classic muscle car at the bottom of road B, in the style of a Camaro,
+// Challenger or Mustang (style 1, 2, 3). Line art only: a dark silhouette so the road doesn't show
+// through, then glowing outlines in the theme colour and tail lamps in its top (clip) colour.
+// Built once as geometry; each frame only strokes it.
+void Renderer::buildCar(const Layout& L, int style) {
     car_.clear();
-    const float cw = std::min(L.W * 0.10f, (L.specBot - L.specTop) * 0.32f), chh = cw * 1.02f;
+    const CarDesign& design = kCars[std::clamp(style, 1, 3) - 1];
+    const float cw = std::min(L.W * 0.095f, (L.specBot - L.specTop) * 0.30f), chh = cw * 1.02f;
     const float cx = L.W / 2, base = L.specBot - L.H * 0.013f;
     auto P = [&](float x, float y) { return D2D1::Point2F(cx + x * cw, base - y * chh); };
-    auto poly = [&](std::initializer_list<D2D1_POINT_2F> pts, UINT32 c, float alpha = 1.f, float stroke = 0.f,
-                    bool pulse = false) {
-        Com<ID2D1PathGeometry> g;
-        if (FAILED(factory_->CreatePathGeometry(g.put()))) return;
-        Com<ID2D1GeometrySink> sink;
-        if (FAILED(g->Open(sink.put()))) return;
-        auto it = pts.begin();
-        sink->BeginFigure(*it, D2D1_FIGURE_BEGIN_FILLED);
-        for (++it; it != pts.end(); ++it) sink->AddLine(*it);
-        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-        sink->Close();
+    auto keep = [&](ID2D1Geometry* g, UINT32 c, float alpha, float stroke, bool pulse) {
         CarPart part{{}, c, alpha, stroke, pulse};
-        part.geo.reset();
-        *part.geo.put() = g.get();
-        g.get()->AddRef();
+        *part.geo.put() = g;
+        g->AddRef();
         car_.push_back(std::move(part));
     };
-    auto rect = [&](float x0, float y0, float x1, float y1, UINT32 c, float alpha = 1.f, bool pulse = false) {
-        poly({P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)}, c, alpha, 0.f, pulse);
-    };
-    auto ellipse = [&](float x, float y, float rx, float ry, UINT32 c, float alpha = 1.f, bool pulse = false) {
+    auto ellipse = [&](float x, float y, float rx, float ry, UINT32 c, float alpha, bool pulse) {
         Com<ID2D1EllipseGeometry> g;
-        if (FAILED(factory_->CreateEllipseGeometry(D2D1::Ellipse(P(x, y), rx * cw, ry * chh), g.put()))) return;
-        CarPart part{{}, c, alpha, 0.f, pulse};
-        *part.geo.put() = g.get();
-        g.get()->AddRef();
-        car_.push_back(std::move(part));
+        if (SUCCEEDED(factory_->CreateEllipseGeometry(D2D1::Ellipse(P(x, y), rx * cw, ry * chh), g.put())))
+            keep(g.get(), c, alpha, 0.f, pulse);
     };
     const UINT32 main = traceColour_, clip = clipColour_;
-    const UINT32 body = mix(main, 0x000000, 0.58f), trim = mix(main, 0x000000, 0.40f);
-    const UINT32 stripe = mix(main, 0xFFFFFF, 0.30f);
+    const UINT32 roleColour[5] = {0x050606, main, mix(main, 0x000000, 0.30f), mix(main, 0x000000, 0.45f), clip};
+    const float wBody = std::max(2.f, cw * 0.016f), wLine = std::max(1.5f, cw * 0.011f);
 
-    ellipse(0, 0.0f, 1.18f, 0.09f, 0x000000, 0.85f);                 // shadow
-    for (int s : {-1, 1}) ellipse(s * 0.5f, -0.02f, 0.5f, 0.06f, clip, 0.22f, true);   // tail lights on the road
-    for (int s : {-1, 1}) {                                           // wide rear tyres with tread
-        rect(s * 0.78f, -0.02f, s * 1.07f, 0.27f, 0x161616);
-        for (int k = 0; k < 5; ++k) rect(s * 0.80f, 0.02f + k * 0.05f, s * 1.05f, 0.032f + k * 0.05f, 0x303030);
+    ellipse(0, 0.0f, 1.15f, 0.08f, 0x000000, 0.85f, false);                                   // shadow
+    for (int s : {-1, 1}) ellipse(s * 0.5f, -0.02f, 0.5f, 0.06f, clip, 0.18f, true);       // lamps on the road
+
+    for (int i = 0; i < design.count; ++i) {
+        const CarLine& ln = design.lines[i];
+        Com<ID2D1PathGeometry> g;
+        if (FAILED(factory_->CreatePathGeometry(g.put()))) continue;
+        Com<ID2D1GeometrySink> sink;
+        if (FAILED(g->Open(sink.put()))) continue;
+        const float* q = design.pts + 2 * ln.start;
+        const bool filled = ln.role == kSilhouette || ln.fill;
+        sink->BeginFigure(P(q[0], q[1]), filled ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+        for (int k = 1; k < ln.count; ++k) sink->AddLine(P(q[2 * k], q[2 * k + 1]));
+        sink->EndFigure(ln.closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+        sink->Close();
+        const UINT32 c = roleColour[ln.role];
+        if (ln.role == kSilhouette) { keep(g.get(), c, 1.f, 0.f, false); continue; }
+        if (ln.fill) keep(g.get(), c, 0.22f, 0.f, true);                                   // lamp lens, flares on beats
+        const float w = ln.role == kBody ? wBody : wLine;
+        keep(g.get(), c, 0.16f, w * 4.f, ln.role == kLight);                               // glow
+        keep(g.get(), c, 1.f, w, false);                                                   // line
     }
-    poly({P(-0.90f, 0.10f), P(0.90f, 0.10f), P(0.93f, 0.22f), P(-0.93f, 0.22f)}, mix(main, 0x000000, 0.70f));   // bumper
-    poly({P(-0.93f, 0.20f), P(0.93f, 0.20f), P(0.88f, 0.58f), P(-0.88f, 0.58f)}, body);                       // rear panel
-    poly({P(-0.93f, 0.20f), P(0.93f, 0.20f), P(0.88f, 0.58f), P(-0.88f, 0.58f)}, main, 0.9f,
-         std::max(1.5f, cw * 0.012f));                                                                         // outline
-    rect(-0.93f, 0.58f, 0.93f, 0.63f, trim);                                                                  // duck-tail spoiler
-    for (int s : {-1, 1}) {                                                                                    // split tail lights
-        rect(s * 0.12f, 0.34f, s * 0.88f, 0.52f, clip, 0.30f, true);
-        rect(s * 0.16f, 0.38f, s * 0.84f, 0.48f, clip);
-        for (int k = 1; k < 5; ++k) {
-            const float x = s * (0.16f + 0.136f * k);
-            rect(x - 0.006f, 0.38f, x + 0.006f, 0.48f, mix(clip, 0x000000, 0.55f));
-        }
-    }
-    rect(-0.15f, 0.26f, 0.15f, 0.36f, 0x0E0E0E);                                                              // plate
-    poly({P(-0.64f, 0.63f), P(0.64f, 0.63f), P(0.44f, 0.95f), P(-0.44f, 0.95f)}, body);                        // cabin
-    poly({P(-0.53f, 0.67f), P(0.53f, 0.67f), P(0.38f, 0.90f), P(-0.38f, 0.90f)}, 0x080A09);                    // rear window
-    poly({P(-0.48f, 0.70f), P(-0.455f, 0.70f), P(-0.285f, 0.87f), P(-0.31f, 0.87f)}, mix(main, 0x000000, 0.65f));   // glint
-    for (float x0 : {-0.15f, 0.05f}) {                                                                         // racing stripes
-        rect(x0, 0.48f, x0 + 0.10f, 0.58f, stripe);
-        rect(x0 * 0.7f, 0.90f, (x0 + 0.10f) * 0.7f, 0.95f, stripe);
-    }
-    for (int s : {-1, 1}) {                                                                                    // twin exhausts
-        ellipse(s * 0.56f, 0.15f, 0.047f, 0.03f, 0x3C3C3C);
-        ellipse(s * 0.56f, 0.15f, 0.026f, 0.016f, 0x050505);
-    }
-    const D2D1_POINT_2F a = P(-0.15f, 0.36f), b = P(0.15f, 0.26f);
-    carPlate_ = D2D1::RectF(a.x, a.y, b.x, b.y);
     carDip_ = chh * 0.025f;
 }
 
@@ -378,15 +357,10 @@ void Renderer::drawCar(const Layout& L, float pulse) {
     rt_->SetTransform(D2D1::Matrix3x2F::Translation(0, carDip_ * pulse));   // the suspension dips on a hit
     rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     for (const CarPart& p : car_) {
-        const float alpha = p.pulse ? std::min(1.f, p.alpha * (0.6f + 1.4f * pulse)) : p.alpha;
+        const float alpha = p.pulse ? std::min(1.f, p.alpha * (0.6f + 1.6f * pulse)) : p.alpha;
         brush_->SetColor(rgb(p.colour, alpha));
-        if (p.stroke > 0) rt_->DrawGeometry(p.geo.get(), brush_.get(), p.stroke);
+        if (p.stroke > 0) rt_->DrawGeometry(p.geo.get(), brush_.get(), p.stroke, roundStroke_.get());
         else rt_->FillGeometry(p.geo.get(), brush_.get());
-    }
-    if (plateFont_) {
-        brush_->SetColor(rgb(traceColour_));
-        plateFont_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        rt_->DrawText(L"V8", 2, plateFont_.get(), carPlate_, brush_.get());
     }
     rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
     rt_->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -805,12 +779,9 @@ void Renderer::buildBackground(const Analyzer& a, const Settings& s) {
     auto ghost = [&](UINT32 c) { return rgb(c, 0.075f); };
 
     if (L.road) buildRoadMeshes(L, a, s.view);
-    car_.clear();
-    if (L.road && s.view == 2 && s.roadCar) {
-        buildCar(L);
-        makeFont(dwrite_.get(), plateFont_, std::max(7.f, std::abs(carPlate_.bottom - carPlate_.top) * 0.85f), DWRITE_FONT_WEIGHT_BOLD, true);
-    }
     else { roadSegs_.clear(); vuSlats_.clear(); }
+    car_.clear();
+    if (L.road && s.view == 2 && s.roadCar) buildCar(L, s.roadCar);
 
     Com<ID2D1BitmapRenderTarget> bt;
     if (FAILED(rt_->CreateCompatibleRenderTarget(bt.put()))) return;
@@ -983,15 +954,33 @@ void Renderer::drawTrace(const Analyzer& a, const Layout& L) {
     const float w = L.trX1 - L.trX0, base = (L.trY0 + L.trY1) * 0.5f, amp = (L.trY1 - L.trY0) * 0.47f;
     const float lw = std::max(2.5f, L.H * 0.0042f);   // thicker line, easier to see across a room
     auto pt = [&](int i) { return D2D1::Point2F(L.trX0 + w * i / (N - 1), base - a.trace[i] * amp); };
-    for (int pass = 0; pass < 2; ++pass) {
-        for (int i = 0; i < N - 1; ++i) {
-            const int ahead = (i - head + N) % N;
-            if (ahead < gapN) continue;
-            const float fresh = (float)ahead / N;
-            const float alpha = 0.25f + 0.75f * fresh;
-            brush_->SetColor(rgb(traceColour_, pass == 0 ? alpha * 0.18f : alpha));
-            rt_->DrawLine(pt(i), pt(i + 1), brush_.get(), pass == 0 ? lw * 4.f : lw);
+    // Oldest to newest, in a few runs that fade in toward the head. Each run is one stroked path
+    // with round joins, so the glow is a smooth band instead of overlapping segment ends.
+    const int M = N - gapN, runs = 8;
+    int k = 0;
+    for (int r = 0; r < runs && k < M - 1; ++r) {
+        const int end = std::min(M - 1, (r + 1) * M / runs);
+        Com<ID2D1PathGeometry> g;
+        if (FAILED(factory_->CreatePathGeometry(g.put()))) return;
+        Com<ID2D1GeometrySink> sink;
+        if (FAILED(g->Open(sink.put()))) return;
+        bool open = false;
+        for (; k <= end; ++k) {
+            const int i = (head + gapN + k) % N;
+            if (i == 0 && open) { sink->EndFigure(D2D1_FIGURE_END_OPEN); open = false; }   // the sweep wraps to the left edge
+            if (!open) { sink->BeginFigure(pt(i), D2D1_FIGURE_BEGIN_HOLLOW); open = true; }
+            else sink->AddLine(pt(i));
         }
+        --k;   // the next run starts where this one ended
+        if (open) sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->Close();
+        const float alpha = 0.25f + 0.75f * (float)(r + 1) / runs;
+        brush_->SetColor(rgb(traceColour_, alpha * 0.10f));
+        rt_->DrawGeometry(g.get(), brush_.get(), lw * 5.f, roundStroke_.get());
+        brush_->SetColor(rgb(traceColour_, alpha * 0.22f));
+        rt_->DrawGeometry(g.get(), brush_.get(), lw * 2.4f, roundStroke_.get());
+        brush_->SetColor(rgb(traceColour_, alpha));
+        rt_->DrawGeometry(g.get(), brush_.get(), lw, roundStroke_.get());
     }
     const D2D1_POINT_2F p = pt((head - 1 + N) % N);
     brush_->SetColor(rgb(traceColour_, 0.3f));
