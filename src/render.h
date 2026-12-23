@@ -136,6 +136,9 @@ private:
     // kerbFace and the dashes pass their points through bent(): the road and the pavement edge move
     // sideways, VU slats keep their outer end fixed and stretch, and posts slide but stay upright.
     float bend_ = 0.f, turnT_ = -1.f;
+    bool vuMoving_ = false;   // road B with travelling strips: the VU slats travel too
+    float vuScroll_ = 0.f;
+    void slatRange(const Layout& L, int i, int n, float& ya, float& yb) const;
     int turnDir_ = 1;
     bool bendOn_ = false;
     std::mt19937 rng_{std::random_device{}()};

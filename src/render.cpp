@@ -248,10 +248,24 @@ static void slatSpan(float specBot, float specTop, int i, int n, float& ya, floa
     yb = specBot - ub * Hr;
 }
 
+// Road-level span (ya near, yb far) of slat i. Standing still they are spread evenly up the road;
+// in road B with travelling strips they slide toward you at the road's speed, in perspective, and
+// come back at the far end, just like the spectrum strips. A hidden slat gets ya == yb.
+void Renderer::slatRange(const Layout& L, int i, int n, float& ya, float& yb) const {
+    if (!vuMoving_) { slatSpan(L.specBot, L.specTop, i, n, ya, yb); return; }
+    const float S = 1.f + 1.f / n, step = S / n;
+    float f = (i + 1.f) / n - vuScroll_;
+    f -= std::floor(f);
+    const float u = f * S - step;
+    const float t0 = std::max(0.f, u + 0.06f * step), t1 = std::min(0.97f, u + 0.68f * step);
+    ya = roadY(L, t0);
+    yb = t1 > t0 ? roadY(L, t1) : ya;
+}
+
 Renderer::Quad Renderer::vuSlat(const Layout& L, int ch, int i, int n) const {
     if (vuReverse_) i = n - 1 - i;   // low level at the far end, filling toward you
     float ya, yb;
-    slatSpan(L.specBot, L.specTop, i, n, ya, yb);
+    slatRange(L, i, n, ya, yb);
     const float ha = kerbH(L, ya), hb = kerbH(L, yb);
     Quad q;
     q.p[0] = D2D1::Point2F(L.pad, ya - ha);
@@ -271,7 +285,7 @@ Renderer::Quad Renderer::vuSlat(const Layout& L, int ch, int i, int n) const {
 Renderer::Quad Renderer::kerbFace(const Layout& L, int ch, int i, int n, bool line) const {
     if (vuReverse_) i = n - 1 - i;
     float ya, yb;
-    slatSpan(L.specBot, L.specTop, i, n, ya, yb);
+    slatRange(L, i, n, ya, yb);
     const float ha = kerbH(L, ya), hb = kerbH(L, yb);
     const float xa = roadEdge(L, ya), xb = roadEdge(L, yb);
     Quad q;
@@ -392,22 +406,46 @@ void Renderer::drawDashes(ID2D1RenderTarget* t, const Layout& L, float phase, fl
     const float P = 1.f / 7.f;
     pulse = std::clamp(pulse, 0.f, 1.f);
     const UINT32 core = mix(traceColour_, 0xFFFFFF, 0.30f + 0.40f * pulse);
+    const float layers[3][2] = {{2.5f + 5.f * pulse, 0.06f + 0.16f * pulse}, {1.6f + 1.6f * pulse, 0.16f + 0.28f * pulse}, {1.f, 1.f}};
+    // Road B: each dash is a strip that follows the centre line through a bend.
+    const bool curved = bendOn_ && t == rt_.get();
+    if (curved)
+        for (int k = 0; k < 3; ++k) tris_[k].clear();
     for (int i = -1; i <= 7; ++i) {
         const float t0 = std::max(0.f, (i + 1.f - phase) * P), t1 = std::min(1.f, (i + 1.f - phase) * P + 0.5f * P);
         if (t1 <= t0) continue;
         const float y0 = roadY(L, t0), y1 = roadY(L, t1);
         const float scale = (L.W / 2 - roadEdge(L, (y0 + y1) / 2)) / L.roadBotHalf;
         const float hw = std::max(1.f, L.W * 0.003f * scale);
-        const float cx = L.W / 2 + (bendOn_ ? bendShift(L, (y0 + y1) / 2) : 0.f);
-        const float layers[2][2] = {{2.5f + 5.f * pulse, 0.06f + 0.16f * pulse}, {1.6f + 1.6f * pulse, 0.16f + 0.28f * pulse}};
-        for (const auto& ly : layers) {
-            const float gw = hw * ly[0], gy = gw * 0.6f;
-            brush_->SetColor(rgb(traceColour_, ly[1]));
-            t->FillRectangle(D2D1::RectF(cx - gw, y1 - gy, cx + gw, y0 + gy), brush_.get());
+        if (curved) {
+            for (int k = 0; k < 3; ++k) {
+                const float gw = hw * layers[k][0], gy = k < 2 ? gw * 0.6f : 0.f;
+                const float ya = y0 + gy, yb = y1 - gy;
+                const int M = 6;
+                for (int m = 0; m < M; ++m) {
+                    const float ys0 = ya + (yb - ya) * m / M, ys1 = ya + (yb - ya) * (m + 1) / M;
+                    const float c0 = L.W / 2 + bendShift(L, ys0), c1 = L.W / 2 + bendShift(L, ys1);
+                    const D2D1_POINT_2F q[4] = {D2D1::Point2F(c0 - gw, ys0), D2D1::Point2F(c0 + gw, ys0),
+                                                D2D1::Point2F(c1 + gw, ys1), D2D1::Point2F(c1 - gw, ys1)};
+                    tris_[k].push_back({q[0], q[1], q[2]});
+                    tris_[k].push_back({q[0], q[2], q[3]});
+                }
+            }
+            continue;
+        }
+        for (int k = 0; k < 2; ++k) {
+            const float gw = hw * layers[k][0], gy = gw * 0.6f;
+            brush_->SetColor(rgb(traceColour_, layers[k][1]));
+            t->FillRectangle(D2D1::RectF(L.W / 2 - gw, y1 - gy, L.W / 2 + gw, y0 + gy), brush_.get());
         }
         brush_->SetColor(rgb(core));
-        t->FillRectangle(D2D1::RectF(std::round(cx - hw), std::round(y1), std::round(cx + hw), std::round(y0)),
+        t->FillRectangle(D2D1::RectF(std::round(L.W / 2 - hw), std::round(y1), std::round(L.W / 2 + hw), std::round(y0)),
                          brush_.get());
+    }
+    if (curved) {
+        fillTris(tris_[0], traceColour_, layers[0][1]);   // meshes need aliased mode, which is the default
+        fillTris(tris_[1], traceColour_, layers[1][1]);
+        fillTris(tris_[2], core, 1.f);
     }
 }
 
@@ -1303,6 +1341,9 @@ void Renderer::drawVuPavement(const Analyzer& a, const Settings& s, const Layout
     for (int i = 0; i < n; ++i) {
         for (auto& v : tris_) v.clear();
         for (int ch = 0; ch < 2; ++ch) {
+            float ya, yb;
+            slatRange(L, vuReverse_ ? n - 1 - i : i, n, ya, yb);
+            if (yb >= ya - 0.5f) continue;   // travelling slat between the far end and its return
             const Quad slab = vuSlat(L, ch, i, n), kerb = kerbFace(L, ch, i, n, false);
             const bool lit = i < on[ch] || i == pk[ch];
             if (!lit) { push(tris_[0], slab); push(tris_[1], kerb); continue; }
@@ -1325,6 +1366,8 @@ void Renderer::drawVuPavement(const Analyzer& a, const Settings& s, const Layout
 
 void Renderer::drawRoadB(const Analyzer& a, const Settings& s, const Layout& L) {
     bendOn_ = true;
+    vuMoving_ = s.roadMoves;
+    vuScroll_ = a.roadScroll;
     drawEdgesAndSurface(L);
     drawMovingRoad(a, s, L);
     drawDashes(rt_.get(), L, a.dashPhase, a.beatPulse);
@@ -1336,6 +1379,7 @@ void Renderer::drawRoadB(const Analyzer& a, const Settings& s, const Layout& L) 
         drawPosts(a, L, clipTop);
     }
     bendOn_ = false;
+    vuMoving_ = false;
     if (s.roadCar) drawCar(L, a.beatPulse);   // the car stays level and centred
 }
 
@@ -1419,19 +1463,26 @@ void Renderer::drawPosts(const Analyzer& a, const Layout& L, float clipTop) {
     const UINT32 lens = mix(mix(main, 0x000000, 0.55f - 0.55f * pulse), 0xFFFFFF, 0.25f + 0.45f * pulse);
     struct One { float t, x, y, sx, hgt, sc, roadY, fade; };
     std::vector<One> posts;
-    for (int k = 2; k >= -1; --k) {   // far to near
+    const float Hr = L.specBot - L.specTop;
+    for (int k = 2; k >= -3; --k) {   // far to near
         const float t = (k + 1 - a.postPhase) * Pl;
-        if (t < -0.04f || t > 1.f) continue;
-        const float y = roadY(L, t), sc = (L.W / 2 - roadEdge(L, y)) / L.roadBotHalf;
-        const float hgt = (L.specBot - L.specTop) * 0.78f * sc, fade = std::clamp((1.f - t) / 0.15f, 0.f, 1.f);
+        // Past the near end the posts keep going: down, outward and bigger, sinking out of view
+        // base first under the edge of the road.
+        if (t > 1.f || t < -0.85f / std::max(0.01f, L.depthK)) continue;
+        const float y = roadY(L, t);
+        const float half = L.roadBotHalf + (L.specBot - y) / Hr * (L.roadTopHalf - L.roadBotHalf);   // not clamped
+        const float sc = half / L.roadBotHalf;
+        const float hgt = Hr * 0.78f * sc, fade = std::clamp((1.f - t) / 0.15f, 0.f, 1.f);
+        if (y - L.H * 0.0417f * sc - hgt * 1.05f > L.specBot) continue;   // completely gone
         for (int side = 0; side < 2; ++side) {
-            float xb = roadEdge(L, y) - 22.f * sc * u;
+            // The whole plinth stands on the pavement, clear of the kerb face.
+            float xb = L.W / 2 - half - (hgt * 0.0465f + 14.f * sc * u);
             if (side) xb = L.W - xb;
-            const D2D1_POINT_2F b = bent(L, D2D1::Point2F(xb, y - kerbH(L, y)), y);
+            const D2D1_POINT_2F b = bent(L, D2D1::Point2F(xb, y - L.H * 0.0417f * sc), std::min(y, L.specBot));
             posts.push_back({t, b.x, b.y, side ? -1.f : 1.f, hgt, sc, y, fade});
         }
     }
-    rt_->PushAxisAlignedClip(D2D1::RectF(0, clipTop, L.W, L.H), D2D1_ANTIALIAS_MODE_ALIASED);
+    rt_->PushAxisAlignedClip(D2D1::RectF(0, clipTop, L.W, L.specBot), D2D1_ANTIALIAS_MODE_ALIASED);
     rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     // Pools of light on the road under each lamp, in two layers for a soft edge.
     for (const One& p : posts) {
