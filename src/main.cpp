@@ -33,7 +33,8 @@ enum Cmd : UINT {
     CMD_VIEW0 = 250,      // +view (normal, road A, road B)
     CMD_MARQUEE0 = 260,   // +now-playing position (off, top, bottom)
     CMD_BALLISTICS0 = 270,   // +analog needle ballistics (peak, VU)
-    CMD_ROADMOVE = 280, CMD_ROADVUREV, CMD_METERLED,
+    CMD_ROADMOVE = 280, CMD_ROADVUREV, CMD_METERLED, CMD_ROADPOSTS,
+    CMD_TURNS0 = 360,     // +road B turn sensitivity (off, low, normal, high)
     CMD_ROADCAR0 = 290,   // +car style (none, Camaro, Challenger, Mustang)
     CMD_MONITOR0 = 300,   // +monitor index
 };
@@ -281,6 +282,12 @@ void showMenu() {
     for (int i = 0; i < 4; ++i) radio(cars, CMD_ROADCAR0 + i, carNames[i], c.roadCar == i);
     AppendMenuW(views, MF_POPUP | (c.view == 2 ? 0 : MF_GRAYED), reinterpret_cast<UINT_PTR>(cars),
                 (std::wstring(L"Road B car: ") + carNames[std::clamp(c.roadCar, 0, 3)] + L"\tM").c_str());
+    item(views, CMD_ROADPOSTS, L"Road B: lampposts", c.roadPosts, c.view == 2);
+    HMENU turns = CreatePopupMenu();
+    const wchar_t* turnNames[] = {L"Off", L"Low (only big changes)", L"Normal", L"High (more turns)"};
+    for (int i = 0; i < 4; ++i) radio(turns, CMD_TURNS0 + i, turnNames[i], c.turnSensitivity == i);
+    AppendMenuW(views, MF_POPUP | (c.view == 2 ? 0 : MF_GRAYED), reinterpret_cast<UINT_PTR>(turns),
+                L"Road B: turn when the music changes");
     item(views, CMD_ROADVUREV, L"Road VU wedges: low level at the top", c.roadVuReverse, c.view != 0 && c.showVu);
 
     // Colour palette, one submenu per family, style shown on the right
@@ -364,6 +371,7 @@ void command(UINT id) {
     else if (id >= CMD_MARQUEE0 && id < CMD_MARQUEE0 + 3) c.marquee = (int)(id - CMD_MARQUEE0);
     else if (id >= CMD_BALLISTICS0 && id < CMD_BALLISTICS0 + 2) c.meterBallistics = (int)(id - CMD_BALLISTICS0);
     else if (id >= CMD_ROADCAR0 && id < CMD_ROADCAR0 + 4) c.roadCar = (int)(id - CMD_ROADCAR0);
+    else if (id >= CMD_TURNS0 && id < CMD_TURNS0 + 4) c.turnSensitivity = (int)(id - CMD_TURNS0);
     else if (id >= CMD_MONITOR0 && id < CMD_MONITOR0 + 50) {
         const auto mons = monitors();
         const size_t i = id - CMD_MONITOR0;
@@ -382,6 +390,7 @@ void command(UINT id) {
         case CMD_METERLED: c.analogVu = false; c.showVu = true; break;
         case CMD_ROADMOVE: c.roadMoves = !c.roadMoves; break;
         case CMD_ROADVUREV: c.roadVuReverse = !c.roadVuReverse; break;
+        case CMD_ROADPOSTS: c.roadPosts = !c.roadPosts; break;
         case CMD_COMPACT: c.compact = !c.compact; break;
         case CMD_TRACE:
             if (c.view != 0) c.trace = !c.trace;   // road view: the trace sits above the road
@@ -420,6 +429,11 @@ void command(UINT id) {
         toast = n[c.roadCar];
     }
     else if (id == CMD_ROADMOVE) toast = c.roadMoves ? L"Road B strips travel toward you" : L"Road B strips stay still";
+    else if (id >= CMD_TURNS0 && id < CMD_TURNS0 + 4) {
+        const wchar_t* n[] = {L"Road turns: off", L"Road turns: low", L"Road turns: normal", L"Road turns: high"};
+        toast = n[c.turnSensitivity];
+    }
+    else if (id == CMD_ROADPOSTS) toast = c.roadPosts ? L"Lampposts on" : L"Lampposts off";
     else if (id == CMD_ROADVUREV) toast = c.roadVuReverse ? L"VU wedges: low level at the top" : L"VU wedges: low level at the tip";
     if (!toast.empty()) app.renderer.showToast(toast);
 }
@@ -588,6 +602,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     std::vector<float> l(Analyzer::kFft), r(Analyzer::kFft);
     uint64_t lastCount = 0;
     double lastAudio = 0, last = now(), lastTitle = -10;
+    int lastSection = 0;
+    std::wstring lastTrack;
     bool toastWas = false;
     bool running = true;
 
@@ -613,9 +629,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
             silent = frameStart - lastAudio > 0.2;   // loopback delivers nothing when nothing plays
             const bool wasActive = app.analyzer.active();
             app.analyzer.process(l.data(), r.data(), rate, silent, dt, app.cfg);
+            const bool turnsOn = app.cfg.view == 2 && app.cfg.turnSensitivity > 0;
+            if (app.analyzer.sectionChanges != lastSection) {   // a big change in the music
+                lastSection = app.analyzer.sectionChanges;
+                if (turnsOn) app.renderer.startTurn();
+            }
             if (frameStart - lastTitle > 0.5) {
                 lastTitle = frameStart;
-                app.renderer.setMarqueeText(app.cfg.marquee ? app.nowPlaying.text() : std::wstring());
+                const std::wstring track = app.nowPlaying.text();
+                if (!track.empty()) {   // a new track also turns the road
+                    if (!lastTrack.empty() && track != lastTrack && turnsOn) app.renderer.startTurn();
+                    lastTrack = track;
+                }
+                app.renderer.setMarqueeText(app.cfg.marquee ? track : std::wstring());
                 app.dirty = true;   // cheap: a redraw at most twice a second
             }
             // Once everything has settled to zero, stop drawing until audio returns
@@ -623,7 +649,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
             const bool toast = app.renderer.toastActive();
             if (toast != toastWas) app.dirty = true;   // one more frame clears it
             toastWas = toast;
-            if (app.analyzer.active() || wasActive || app.dirty || toast || app.renderer.marqueeScrolling()) {
+            if (app.analyzer.active() || wasActive || app.dirty || toast || app.renderer.marqueeScrolling() ||
+                app.renderer.turning()) {
                 app.renderer.draw(app.analyzer, app.cfg);
                 app.dirty = false;
             }

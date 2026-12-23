@@ -26,6 +26,8 @@ public:
     float dashPhase = 0;                          // road centre-line animation, 0..1 per dash
     float beatPulse = 0;                          // 1 on a beat or a loud peak, fading to 0 (road glow, car)
     float roadScroll = 0;                         // road B travel, 0..1 = one road length
+    float postPhase = 0;                          // road B lampposts, 0..1 = one post spacing (4 dashes)
+    int   sectionChanges = 0;                     // counts big changes in the music (road B turns)
     float vu[2] = {0, 0}, vuPeak[2] = {0, 0};
 
     // Analog meter: needle position 0..1 on the -60..+6 dB face, with mechanical overshoot.
@@ -59,6 +61,14 @@ private:
     float maxDb_ = -1000.f;
     float needleVel_[2] = {0, 0}, lampTimer_[2] = {0, 0};
     void estimateTempo();
+    void detectSection(const std::vector<float>& bandDb, bool silent, float dt, const Settings& s);
+    // Section changes: a fingerprint (band levels) 20 times a second; once a second the last 2 s
+    // are compared with the 3 s before.
+    static constexpr int kFeatRate = 20, kFeatLen = 100;
+    std::vector<std::vector<float>> feat_;
+    std::vector<float> novHist_;
+    int   featHead_ = 0, featCount_ = 0;
+    float featAcc_ = 0, novTimer_ = 0, sinceSection_ = 100.f;
     static constexpr float kOnsetRate = 100.f;   // onset envelope sample rate (Hz)
     static constexpr int   kOnsetLen = 800;      // 8 seconds of history
     std::vector<float> onsetEnv_ = std::vector<float>(kOnsetLen, 0.f);

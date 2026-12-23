@@ -3,6 +3,7 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <string>
+#include <random>
 #include <vector>
 #include "com.h"
 #include "dsp.h"
@@ -25,6 +26,10 @@ public:
     // Short message across the top for a couple of seconds (palette or view name after a key press).
     void showToast(const std::wstring& text, float seconds = 2.2f) { toast_ = text; toastLeft_ = seconds; }
     bool toastActive() const { return toastLeft_ > 0; }
+
+    // Road B: bend the road to a random side for a few seconds (a change in the music or a new track).
+    void startTurn();
+    bool turning() const { return turnT_ >= 0.f; }
 
 private:
     struct Meter { float x, y, w, h; };   // analog meter window
@@ -127,6 +132,26 @@ private:
     Com<ID2D1StrokeStyle> roundStroke_;
     std::wstring toast_;
     float toastLeft_ = 0;
+    // Road B turns: bend_ is -1..1 (left..right) at full curve. While road B is drawn, roadCell, vuSlat,
+    // kerbFace and the dashes pass their points through bent(): the road and the pavement edge move
+    // sideways, VU slats keep their outer end fixed and stretch, and posts slide but stay upright.
+    float bend_ = 0.f, turnT_ = -1.f;
+    int turnDir_ = 1;
+    bool bendOn_ = false;
+    std::mt19937 rng_{std::random_device{}()};
+    float bendShift(const Layout& L, float y) const;
+    D2D1_POINT_2F bent(const Layout& L, D2D1_POINT_2F p, float yRef) const;
+    void drawRoadB(const Analyzer& a, const Settings& s, const Layout& L);
+    void drawEdgesAndSurface(const Layout& L);
+    void drawVuPavement(const Analyzer& a, const Settings& s, const Layout& L);
+    void fillTris(const std::vector<D2D1_TRIANGLE>& v, UINT32 c, float alpha);
+    // Lampposts beside road B, drawn from unit-size geometry (base at 0,0, height 1, arm toward +x).
+    struct PostPart { Com<ID2D1PathGeometry> geo; int kind; };   // 0 body outline, 1 detail line, 2 lens
+    std::vector<PostPart> post_;
+    float postLensX_ = 0, postLensY_ = 0, postLensW_ = 0, postLensH_ = 0;
+    void buildPost();
+    void drawPosts(const Analyzer& a, const Layout& L, float clipTop);
+    std::vector<D2D1_TRIANGLE> tris_[6];
     std::vector<std::vector<D2D1_TRIANGLE>> groupTris_;   // moving road: [kind][colour group], rebuilt each frame
     static constexpr int kMqRows = 12;
     LARGE_INTEGER lastFrame_{};

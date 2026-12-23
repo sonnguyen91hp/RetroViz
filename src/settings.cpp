@@ -63,6 +63,8 @@ void Settings::load() {
     roadMoves   = readInt(ini, L"RoadBMoves", roadMoves) != 0;
     roadCar     = std::clamp(readInt(ini, L"RoadBCar", roadCar), 0, 3);
     roadVuReverse = readInt(ini, L"RoadVuReverse", roadVuReverse) != 0;
+    roadPosts = readInt(ini, L"RoadBLampposts", roadPosts) != 0;
+    turnSensitivity = std::clamp(readInt(ini, L"RoadBTurns", turnSensitivity), 0, 3);
     meterBallistics = readInt(ini, L"MeterBallistics", meterBallistics) == 1 ? 1 : 0;
     marqueeSpeed = readFloat(ini, L"NowPlayingSpeed", marqueeSpeed);
     peakRise    = readFloat(ini, L"PeakRiseSpeed", peakRise);
@@ -105,6 +107,8 @@ void Settings::save() const {
     writeNum(ini, L"RoadBMoves", L"%.0f", roadMoves ? 1 : 0);
     writeNum(ini, L"RoadBCar", L"%.0f", roadCar);
     writeNum(ini, L"RoadVuReverse", L"%.0f", roadVuReverse ? 1 : 0);
+    writeNum(ini, L"RoadBLampposts", L"%.0f", roadPosts ? 1 : 0);
+    writeNum(ini, L"RoadBTurns", L"%.0f", (double)turnSensitivity);
     writeNum(ini, L"MeterBallistics", L"%.0f", meterBallistics);
     writeNum(ini, L"NowPlayingSpeed", L"%.1f", marqueeSpeed);
     writeNum(ini, L"PeakRiseSpeed", L"%.2f", peakRise);

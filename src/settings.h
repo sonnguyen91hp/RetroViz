@@ -18,6 +18,8 @@ struct Settings {
     int   marquee     = 2;      // now-playing display: 0 off, 1 above the spectrum, 2 at the bottom
     bool  roadMoves   = true;   // road B: band strips travel toward you and cycle round
     int   roadCar     = 1;      // road B car ahead of you: 0 off, 1 Camaro, 2 Challenger, 3 Mustang style
+    bool  roadPosts   = true;   // road B lampposts beside the road
+    int   turnSensitivity = 2; // road B turns on music changes: 0 off, 1 low, 2 normal, 3 high
     bool  roadVuReverse = false; // road VU wedges fill from the wide top down instead of from the tip up
     int   meterBallistics = 0;  // analog needles: 0 peak power (fast), 1 classic VU (~300 ms)
     float marqueeSpeed = 30.f;  // now-playing scroll speed, dot columns per second

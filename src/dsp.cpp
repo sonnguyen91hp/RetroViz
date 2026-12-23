@@ -290,7 +290,9 @@ void Analyzer::process(const float* l, const float* r, int rate, bool silent, fl
         const float beats = dt * (bpm > 0 ? bpm : 100.f) / 60.f;
         dashPhase = std::fmod(dashPhase + beats, 1.f);
         roadScroll = std::fmod(roadScroll + beats / 7.f, 1.f);
+        postPhase = std::fmod(postPhase + beats / 4.f, 1.f);
     }
+    detectSection(bandDb, silent, dt, s);
 
     // ---- Rhythm: onset strength from the whole spectrum (spectral flux) ----
     // Each band's rise in dB since the last frame, summed over all bands, so hi-hats, snares,
@@ -355,4 +357,60 @@ void Analyzer::process(const float* l, const float* r, int rate, bool silent, fl
     }
     if (steps > 0) { traceAcc_ -= steps; traceLast_ = v; }
     active_ = moving;
+}
+
+// ---- Section changes (road B turns) ----
+// A fingerprint of the sound (each band's level, in bels) is kept 20 times a second. Once a second
+// the average of the last 2 s is compared with the 3 s before. A distance well above what is
+// normal for this song (median + k * spread over the last 30 s) counts as a new section: a chorus,
+// a breakdown, a drop, a change of style. At least 10 s between changes, so the road never zig-zags.
+void Analyzer::detectSection(const std::vector<float>& bandDb, bool silent, float dt, const Settings& s) {
+    const int nb = (int)bandDb.size();
+    sinceSection_ += dt;
+    if (silent || s.turnSensitivity <= 0) {
+        featCount_ = 0;   // start fresh when the music comes back
+        novHist_.clear();
+        return;
+    }
+    if ((int)feat_.size() != kFeatLen || (int)feat_[0].size() != nb) {
+        feat_.assign(kFeatLen, std::vector<float>(nb, 0.f));
+        featCount_ = 0;
+        novHist_.clear();
+    }
+    featAcc_ += dt * kFeatRate;
+    while (featAcc_ >= 1.f) {
+        featAcc_ -= 1.f;
+        auto& f = feat_[featHead_];
+        for (int b = 0; b < nb; ++b) f[b] = std::max(bandDb[b], s.dbFloor - 20.f) / 10.f;
+        featHead_ = (featHead_ + 1) % kFeatLen;
+        featCount_ = std::min(featCount_ + 1, kFeatLen);
+    }
+    if ((novTimer_ -= dt) > 0.f) return;
+    novTimer_ = 1.f;
+    const int cur = 2 * kFeatRate, prev = 3 * kFeatRate;
+    if (featCount_ < cur + prev) return;
+    float dist = 0.f;
+    for (int b = 0; b < nb; ++b) {
+        float a = 0.f, p = 0.f;
+        for (int i = 0; i < cur; ++i) a += feat_[(featHead_ - 1 - i + 2 * kFeatLen) % kFeatLen][b];
+        for (int i = cur; i < cur + prev; ++i) p += feat_[(featHead_ - 1 - i + 2 * kFeatLen) % kFeatLen][b];
+        const float d = a / cur - p / prev;
+        dist += d * d;
+    }
+    dist = std::sqrt(dist);
+    if (novHist_.size() >= 10) {   // ~15 s of music before judging what is normal for this song
+        std::vector<float> h = novHist_;
+        std::nth_element(h.begin(), h.begin() + h.size() / 2, h.end());
+        const float med = h[h.size() / 2];
+        for (auto& v : h) v = std::fabs(v - med);
+        std::nth_element(h.begin(), h.begin() + h.size() / 2, h.end());
+        const float spread = 1.4826f * h[h.size() / 2];
+        const float k = s.turnSensitivity == 1 ? 3.5f : s.turnSensitivity == 3 ? 2.0f : 2.5f;
+        if (dist > med + k * spread + 0.3f && sinceSection_ >= 10.f) {
+            ++sectionChanges;
+            sinceSection_ = 0.f;
+        }
+    }
+    novHist_.push_back(dist);
+    if (novHist_.size() > 30) novHist_.erase(novHist_.begin());
 }

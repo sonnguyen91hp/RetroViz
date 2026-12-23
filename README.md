@@ -95,10 +95,12 @@ Example, purple to pink to white, blended: `CustomColours=#7A3DFF, #FF3DC8, #FFF
 
 ## Road view (R)
 
-The spectrum becomes a road running away from you, its edges about 71° from the horizon. Strips shrink and slow down toward the far end at the same rate the road narrows, and the far 30% is softened by a light haze in the palette colour. The VU meters are a raised pavement on each side: every LED slat is a slab above the road with its own kerb face, and slab and kerb light together. The left lane is the left channel and the right lane the right channel. The VU meters are LED wedges in the two triangles beside the far end of the road, and the rhythm trace stays above it.
+The spectrum becomes a road running away from you, its edges about 67° from the horizon. Strips shrink and slow down toward the far end at the same rate the road narrows, and the far 30% is softened by a light haze in the palette colour. The VU meters are a raised pavement on each side: every LED slat is a slab above the road with its own kerb face, and the whole slab and its kerb light together. The left lane is the left channel and the right lane the right channel. The VU meters are LED wedges in the two triangles beside the far end of the road, and the rhythm trace stays above it.
 
 - **Road A:** each lane holds the bands side by side, bass at the outer edge and treble at the centre line. Bars grow away from you.
 - **Road B:** bass is nearest and treble farthest. Each band is a strip across its lane that lights from the road edge toward the centre line. The centre-line paint moves toward you, one dash per beat. With **Road B: strips travel toward you** (on by default) the strips move with the road too: each band slides toward you, leaves at the near end and comes back at the far end, so the frequencies cycle round.
+- **Road B lampposts** (on by default): classic street lamps stand on the pavement in matching pairs, one pair every four centre-line dashes. They come toward you with the road, fade in at the far end and pass behind the rhythm panel. Their lamps pulse with the centre-line glow.
+- **Road B turns** (Off, Low, Normal, High; Normal by default): when the music changes a lot (a chorus, a breakdown, a drop, a change of style) or a new track starts, the road bends left or right at random for about three seconds. Once a second, RetroViz compares the sound of the last 2 seconds with the 3 seconds before; a change far above what is normal for that song counts. It waits about 15 seconds into the music before judging, and leaves at least 10 seconds between turns. Only the road and the pavement edge bend: the VU columns keep their outer end at the screen edge and get wider or narrower, the lampposts slide but stay upright, and the car stays level.
 - **Road B car** (M cycles: Camaro style, Challenger style, Mustang style, no car): an outline rear view of a classic muscle car at the bottom centre, as if you are following it. Line art only: outlines in the palette's main colour, tail lamps in its top colour; it dips and the lamps flare on beats.
 - The centre line takes the palette colour and glows; the glow swells on each beat and when the VU goes above −3.
 - **Road VU wedges: low level at the top** flips the wedges so they fill from the wide top down toward the tip.
@@ -132,6 +134,8 @@ from the keys or menu. Edit it while the app is closed for the finer controls:
 | NowPlaying | 2 | Now-playing display: 0 off, 1 above the spectrum, 2 at the bottom |
 | RoadBMoves | 1 | Road B strips travel toward you and cycle round |
 | RoadBCar | 1 | Road B car: 0 none, 1 Camaro style, 2 Challenger style, 3 Mustang style |
+| RoadBLampposts | 1 | Road B lampposts beside the road |
+| RoadBTurns | 2 | Road B turns on music changes: 0 off, 1 low, 2 normal, 3 high |
 | RoadVuReverse | 0 | 1 = road VU wedges fill from the wide top down |
 | NowPlayingSpeed | 30 | Scroll speed in dot columns per second |
 | CompactSpectrum | 0 | 1 for a 70% height spectrum |
