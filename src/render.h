@@ -148,6 +148,7 @@ private:
     bool bendOn_ = false;
     std::mt19937 rng_{std::random_device{}()};
     float bendShift(const Layout& L, float y) const;
+    float depthAt(const Layout& L, float y) const;   // screen y -> road depth 0..1, the inverse of roadY
     D2D1_POINT_2F bent(const Layout& L, D2D1_POINT_2F p, float yRef) const;
     void drawRoadB(const Analyzer& a, const Settings& s, const Layout& L);
     void drawEdgesAndSurface(const Layout& L);

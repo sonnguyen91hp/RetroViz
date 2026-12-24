@@ -25,6 +25,14 @@ int peakRow(float peak, int rows, int style) {
     return pk;
 }
 
+// Far-end haze, shared by the road strips and the VU pavement: near, far (past 70% of the depth) and
+// farthest (past 85%). Farther cells are softer, with a dimmer body and a wider glow.
+int hazeLevel(float t) { return t > 0.85f ? 2 : t > 0.7f ? 1 : 0; }
+constexpr float kHazeUnlit[3] = {0.075f, 0.0615f, 0.0525f};
+constexpr float kHazeGlow[3] = {0.16f, 0.214f, 0.268f};
+constexpr float kHazeBody[3] = {1.f, 0.82f, 0.658f};
+constexpr float kHazeGlowW[3] = {0.35f, 0.575f, 0.845f};
+
 float vlen(float x, float y) { return std::sqrt(x * x + y * y); }
 }  // namespace
 
@@ -209,12 +217,15 @@ Renderer::Quad Renderer::roadCell(const Layout& L, int ch, float f0, float f1, f
 }
 
 // ---- Road B turns ----
-float Renderer::bendShift(const Layout& L, float y) const {
-    if (curveStart_ < 0.f) return 0.f;
-    // Screen height back to road depth t (the inverse of roadY), then the shift at that depth.
+float Renderer::depthAt(const Layout& L, float y) const {
     const float D = std::clamp((L.specBot - y) / (L.specBot - L.specTop), 0.f, 1.f);
     const float k = std::max(0.01f, L.depthK), c = 1.f - 1.f / (1.f + k);
-    const float t = std::clamp((1.f / (1.f - D * c) - 1.f) / k, 0.f, 1.f) * 32.f;
+    return std::clamp((1.f / (1.f - D * c) - 1.f) / k, 0.f, 1.f);
+}
+
+float Renderer::bendShift(const Layout& L, float y) const {
+    if (curveStart_ < 0.f) return 0.f;
+    const float t = depthAt(L, y) * 32.f;
     const int i = std::min(31, (int)t);
     return shiftTab_[i] + (shiftTab_[i + 1] - shiftTab_[i]) * (t - i);
 }
@@ -429,7 +440,7 @@ void Renderer::buildRoadMeshes(const Layout& L, const Analyzer& a, int view) {
             sink->Close();
         }
     }
-    D2D1_GRADIENT_STOP st[2] = {{0.f, rgb(traceColour_, 0.f)}, {1.f, rgb(traceColour_, 0.13f)}};
+    D2D1_GRADIENT_STOP st[2] = {{0.f, rgb(traceColour_, 0.f)}, {1.f, rgb(traceColour_, 0.117f)}};
     Com<ID2D1GradientStopCollection> coll;
     rt_->CreateGradientStopCollection(st, 2, coll.put());
     if (coll)
@@ -572,9 +583,9 @@ void Renderer::drawRoad(const Analyzer& a, const Settings& s, const Layout& L) {
     const int nb = a.bandCount(), view = s.view, cells = view == 1 ? L.roadRows : L.roadSegs;
     auto litMesh = [&](const Seg& sg, UINT32 c, float haze = 0.f) {
         if (!sg.body) return;
-        brush_->SetColor(rgb(c, 0.16f + 0.12f * haze));
+        brush_->SetColor(rgb(c, 0.16f + 0.108f * haze));
         if (sg.glow) rt_->FillMesh(sg.glow.get(), brush_.get());
-        brush_->SetColor(rgb(c, 1.f - 0.38f * haze));
+        brush_->SetColor(rgb(c, 1.f - 0.342f * haze));
         rt_->FillMesh(sg.body.get(), brush_.get());
     };
     auto hazeAt = [](float t) { return std::clamp((t - 0.7f) / 0.3f, 0.f, 1.f); };
@@ -609,10 +620,13 @@ void Renderer::drawRoad(const Analyzer& a, const Settings& s, const Layout& L) {
             const int pk = peakRow(a.vuPeak[ch], vuSlatCount_, s.peakStyle);
             for (int i = 0; i < vuSlatCount_; ++i) {
                 if (i >= on && !(s.showPeaks && i == pk && a.vuPeak[ch] > 0.03f)) continue;
-                litMesh(vuSlats_[(size_t)ch * vuSlatCount_ + i], vuColour_[i]);
+                float ya, yb;
+                slatRange(L, vuReverse_ ? vuSlatCount_ - 1 - i : i, vuSlatCount_, ya, yb);
+                const float haze = hazeAt(depthAt(L, (ya + yb) / 2));
+                litMesh(vuSlats_[(size_t)ch * vuSlatCount_ + i], vuColour_[i], haze);
                 const Seg& k = vuKerbs_[(size_t)ch * vuSlatCount_ + i];
                 // The kerb face lights with its slab, a touch darker so the step still reads.
-                if (k.body) { brush_->SetColor(rgb(mix(vuColour_[i], 0x000000, 0.18f))); rt_->FillMesh(k.body.get(), brush_.get()); }
+                if (k.body) { brush_->SetColor(rgb(mix(vuColour_[i], 0x000000, 0.18f), 1.f - 0.342f * haze)); rt_->FillMesh(k.body.get(), brush_.get()); }
             }
         }
     }
@@ -658,8 +672,7 @@ void Renderer::drawMovingRoad(const Analyzer& a, const Settings& s, const Layout
         }
         if (t1 <= t0) continue;
         const float tm = (t0 + t1) / 2;
-        hz = tm > 0.85f ? 2 : tm > 0.7f ? 1 : 0;
-        const float glowK[3] = {0.35f, 0.6f, 0.9f};
+        hz = hazeLevel(tm);
         for (int ch = 0; ch < 2; ++ch) {
             const bool have = a.chLevel[ch].size() == (size_t)nb;
             const int on = have ? (int)std::lround(a.chLevel[ch][b] * cells) : 0;
@@ -670,7 +683,7 @@ void Renderer::drawMovingRoad(const Analyzer& a, const Settings& s, const Layout
                 const bool isPeak = have && s.showPeaks && j == pk && a.chPeak[ch][b] > 0.03f;
                 if (j >= on && !isPeak) { push(0, g, q); continue; }
                 const D2D1_POINT_2F c = D2D1::Point2F((q.p[0].x + q.p[2].x) / 2, (q.p[0].y + q.p[2].y) / 2);
-                const float gw = std::max(1.5f, std::min(std::fabs(q.p[1].x - q.p[0].x), std::fabs(q.p[0].y - q.p[3].y)) * glowK[hz]);
+                const float gw = std::max(1.5f, std::min(std::fabs(q.p[1].x - q.p[0].x), std::fabs(q.p[0].y - q.p[3].y)) * kHazeGlowW[hz]);
                 Quad o;
                 for (int k = 0; k < 4; ++k)
                     o.p[k] = D2D1::Point2F(q.p[k].x + (q.p[k].x > c.x ? gw : -gw), q.p[k].y + (q.p[k].y > c.y ? gw : -gw));
@@ -679,7 +692,7 @@ void Renderer::drawMovingRoad(const Analyzer& a, const Settings& s, const Layout
             }
         }
     }
-    const float alpha[3][3] = {{0.075f, 0.06f, 0.05f}, {0.16f, 0.22f, 0.28f}, {1.f, 0.8f, 0.62f}};
+    const float* const alpha[3] = {kHazeUnlit, kHazeGlow, kHazeBody};
     for (int kind = 0; kind < 3; ++kind)
         for (int h = 0; h < 3; ++h)
         for (int g = 0; g < groups; ++g) {
@@ -1348,6 +1361,18 @@ void Renderer::drawEdgesAndSurface(const Layout& L) {
         }
         Com<ID2D1PathGeometry> hz;
         if (path(true, hl, &hr, hz)) rt_->FillGeometry(hz.get(), hazeBrush_.get());
+        // The same mist over the raised pavement on each side.
+        if (L.W / 2 - L.roadBotHalf > L.pad + 1.f)
+            for (int side = 0; side < 2; ++side) {
+                std::vector<D2D1_POINT_2F> outer, inner;
+                for (int i = 0; i <= M; ++i) {
+                    const float y = yh + (L.specTop - yh) * i / M, top = y - kerbH(L, y);
+                    outer.push_back(D2D1::Point2F(side ? L.W - L.pad : L.pad, top));
+                    inner.push_back(D2D1::Point2F(side ? hr[i].x : hl[i].x, top));
+                }
+                Com<ID2D1PathGeometry> pv;
+                if (path(true, outer, &inner, pv)) rt_->FillGeometry(pv.get(), hazeBrush_.get());
+            }
     }
     rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
 }
@@ -1367,15 +1392,17 @@ void Renderer::drawVuPavement(const Analyzer& a, const Settings& s, const Layout
     };
     for (int i = 0; i < n; ++i) {
         for (auto& v : tris_) v.clear();
+        int hz = 0;   // both sides of slat i are at the same depth
         for (int ch = 0; ch < 2; ++ch) {
             float ya, yb;
             slatRange(L, vuReverse_ ? n - 1 - i : i, n, ya, yb);
             if (yb >= ya - 0.5f) continue;   // travelling slat between the far end and its return
+            hz = hazeLevel(depthAt(L, (ya + yb) / 2));
             const Quad slab = vuSlat(L, ch, i, n), kerb = kerbFace(L, ch, i, n, false);
             const bool lit = i < on[ch] || i == pk[ch];
             if (!lit) { push(tris_[0], slab); push(tris_[1], kerb); continue; }
             const D2D1_POINT_2F c = D2D1::Point2F((slab.p[0].x + slab.p[2].x) / 2, (slab.p[0].y + slab.p[2].y) / 2);
-            const float g = std::max(1.5f, std::min(std::fabs(slab.p[1].x - slab.p[0].x), std::fabs(slab.p[0].y - slab.p[3].y)) * 0.35f);
+            const float g = std::max(1.5f, std::min(std::fabs(slab.p[1].x - slab.p[0].x), std::fabs(slab.p[0].y - slab.p[3].y)) * kHazeGlowW[hz]);
             Quad o;
             for (int k = 0; k < 4; ++k) o.p[k] = grow(slab.p[k], c, g);
             push(tris_[2], o);
@@ -1383,11 +1410,11 @@ void Renderer::drawVuPavement(const Analyzer& a, const Settings& s, const Layout
             push(tris_[4], kerb);
         }
         const UINT32 c = vuColour_[i];
-        fillTris(tris_[0], c, 0.075f);
-        fillTris(tris_[1], c, 0.05f);
-        fillTris(tris_[2], c, 0.16f);
-        fillTris(tris_[3], c, 1.f);
-        fillTris(tris_[4], mix(c, 0x000000, 0.18f), 1.f);   // kerb face lit with its slab, a touch darker
+        fillTris(tris_[0], c, kHazeUnlit[hz]);
+        fillTris(tris_[1], c, kHazeUnlit[hz] * 0.67f);
+        fillTris(tris_[2], c, kHazeGlow[hz]);
+        fillTris(tris_[3], c, kHazeBody[hz]);
+        fillTris(tris_[4], mix(c, 0x000000, 0.18f), kHazeBody[hz]);   // kerb face lit with its slab, a touch darker
     }
 }
 
