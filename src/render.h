@@ -29,7 +29,7 @@ public:
 
     // Road B: bend the road to a random side for a few seconds (a change in the music or a new track).
     void startTurn();
-    bool turning() const { return turnT_ >= 0.f; }
+    bool turning() const { return curveStart_ >= 0.f; }
 
 private:
     struct Meter { float x, y, w, h; };   // analog meter window
@@ -132,10 +132,15 @@ private:
     Com<ID2D1StrokeStyle> roundStroke_;
     std::wstring toast_;
     float toastLeft_ = 0;
-    // Road B turns: bend_ is -1..1 (left..right) at full curve. While road B is drawn, roadCell, vuSlat,
+    // Road B turns. While road B is drawn, roadCell, vuSlat,
     // kerbFace and the dashes pass their points through bent(): the road and the pavement edge move
     // sideways, VU slats keep their outer end fixed and stretch, and posts slide but stay upright.
-    float bend_ = 0.f, turnT_ = -1.f;
+    // A turn is a curved stretch of road that appears at the far end and comes toward you at the
+    // road's own speed. roadDist_ counts road lengths travelled; curveStart_ is where the curve
+    // begins (-1 = no curve). shiftTab_ holds the sideways shift on screen at depth t = i/32.
+    float roadDist_ = 0.f, prevScroll_ = -1.f, curveStart_ = -1.f;
+    float shiftTab_[33] = {};
+    void updateCurve(const Analyzer& a, const Layout& L);
     bool vuMoving_ = false;   // road B with travelling strips: the VU slats travel too
     float vuScroll_ = 0.f;
     void slatRange(const Layout& L, int i, int n, float& ya, float& yb) const;

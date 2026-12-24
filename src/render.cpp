@@ -210,15 +210,52 @@ Renderer::Quad Renderer::roadCell(const Layout& L, int ch, float f0, float f1, f
 
 // ---- Road B turns ----
 float Renderer::bendShift(const Layout& L, float y) const {
-    const float f = std::clamp((L.specBot - y) / (L.specBot - L.specTop), 0.f, 1.f);
-    return bend_ * L.W * 0.13f * f * f;   // the far end swings most, the near end stays under the car
+    if (curveStart_ < 0.f) return 0.f;
+    // Screen height back to road depth t (the inverse of roadY), then the shift at that depth.
+    const float D = std::clamp((L.specBot - y) / (L.specBot - L.specTop), 0.f, 1.f);
+    const float k = std::max(0.01f, L.depthK), c = 1.f - 1.f / (1.f + k);
+    const float t = std::clamp((1.f / (1.f - D * c) - 1.f) / k, 0.f, 1.f) * 32.f;
+    const int i = std::min(31, (int)t);
+    return shiftTab_[i] + (shiftTab_[i + 1] - shiftTab_[i]) * (t - i);
+}
+
+// Moves the curve along with the road and works out how the road ahead bends: the sideways offset
+// at each depth is the double integral of the curvature between the car and that point, so the far
+// end swings first as the curve comes into view, the whole road bends while you are in it, and the
+// far end straightens first on the way out. Seen in perspective, so far shifts look smaller.
+void Renderer::updateCurve(const Analyzer& a, const Layout& L) {
+    if (prevScroll_ >= 0.f) {
+        float d = a.roadScroll - prevScroll_;
+        if (d < -0.5f) d += 1.f;
+        if (d > 0.f && d < 0.5f) roadDist_ += d;
+    }
+    prevScroll_ = a.roadScroll;
+    constexpr float ramp = 0.3f, len = 1.8f;   // in road lengths: ease in, hold, ease out
+    if (curveStart_ >= 0.f && roadDist_ > curveStart_ + len) curveStart_ = -1.f;
+    if (curveStart_ < 0.f) { std::fill(std::begin(shiftTab_), std::end(shiftTab_), 0.f); return; }
+    auto w = [&](float u) {
+        if (u <= 0.f || u >= len) return 0.f;
+        auto ease = [](float x) { x = std::clamp(x, 0.f, 1.f); return x * x * (3.f - 2.f * x); };
+        return u < ramp ? ease(u / ramp) : u > len - ramp ? ease((len - u) / ramp) : 1.f;
+    };
+    const float scTop = L.roadTopHalf / L.roadBotHalf;
+    const float A = turnDir_ * 0.26f * L.W / scTop;   // a full bend moves the far end by 13% of the width
+    float slope = 0.f, x = 0.f;
+    shiftTab_[0] = 0.f;
+    for (int i = 1; i <= 32; ++i) {
+        const float t = i / 32.f, h = 1.f / 32.f;
+        slope += w(roadDist_ + t - h * 0.5f - curveStart_) * h;
+        x += slope * h;
+        const float sc = (L.W / 2 - roadEdge(L, roadY(L, t))) / L.roadBotHalf;
+        shiftTab_[i] = A * x * sc;
+    }
 }
 
 // Moves a point with the road. yRef is the road-level y the point belongs to (a raised slab corner
 // belongs to the road row below it). Between the road edges everything shifts; in a VU column the
 // outer end stays at the screen edge and the inner end follows the road, so the column stretches.
 D2D1_POINT_2F Renderer::bent(const Layout& L, D2D1_POINT_2F p, float yRef) const {
-    if (!bendOn_ || bend_ == 0.f) return p;
+    if (!bendOn_ || curveStart_ < 0.f) return p;
     const float sh = bendShift(L, yRef), eL = roadEdge(L, yRef), eR = L.W - eL, xl = L.pad, xr = L.W - L.pad;
     float x = p.x;
     if (x <= xl || x >= xr) return p;
@@ -229,8 +266,8 @@ D2D1_POINT_2F Renderer::bent(const Layout& L, D2D1_POINT_2F p, float yRef) const
 }
 
 void Renderer::startTurn() {
-    if (turnT_ >= 0.f) return;   // already turning
-    turnT_ = 0.f;
+    if (curveStart_ >= 0.f) return;   // already on a curve
+    curveStart_ = roadDist_ + 1.f;     // it starts at the far end of the road and comes toward you
     turnDir_ = (rng_() & 1) ? 1 : -1;
 }
 
@@ -296,12 +333,12 @@ Renderer::Quad Renderer::kerbFace(const Layout& L, int ch, int i, int n, bool li
         q.p[2] = D2D1::Point2F(xm + w, ym);
         q.p[3] = D2D1::Point2F(xm - w, ym);
     } else {
-        // A face you can see: it starts a little in on the slab top and steps out onto the road.
+        // A face you can see: from the slab's edge it steps out and down onto the road.
         auto wv = [&](float y) { return std::max(2.f, 10.f * L.W / 1920.f * (L.W / 2 - roadEdge(L, y)) / L.roadBotHalf); };
-        q.p[0] = D2D1::Point2F(xb - wv(yb), yb - hb);
-        q.p[1] = D2D1::Point2F(xa - wv(ya), ya - ha);
-        q.p[2] = D2D1::Point2F(xa + 0.4f * wv(ya), ya);
-        q.p[3] = D2D1::Point2F(xb + 0.4f * wv(yb), yb);
+        q.p[0] = D2D1::Point2F(xb, yb - hb);   // starts exactly at the slab's inner edge
+        q.p[1] = D2D1::Point2F(xa, ya - ha);
+        q.p[2] = D2D1::Point2F(xa + wv(ya), ya);
+        q.p[3] = D2D1::Point2F(xb + wv(yb), yb);
     }
     if (ch)
         for (auto& p : q.p) p.x = L.W - p.x;
@@ -1151,34 +1188,30 @@ void Renderer::drawTrace(const Analyzer& a, const Layout& L) {
     const float w = L.trX1 - L.trX0, base = (L.trY0 + L.trY1) * 0.5f, amp = (L.trY1 - L.trY0) * 0.47f;
     const float lw = std::max(2.5f, L.H * 0.0042f);   // thicker line, easier to see across a room
     auto pt = [&](int i) { return D2D1::Point2F(L.trX0 + w * i / (N - 1), base - a.trace[i] * amp); };
-    // Oldest to newest, in a few runs that fade in toward the head. Each run is one stroked path
-    // with round joins, so the glow is a smooth band instead of overlapping segment ends.
-    const int M = N - gapN, runs = 8;
-    int k = 0;
-    for (int r = 0; r < runs && k < M - 1; ++r) {
-        const int end = std::min(M - 1, (r + 1) * M / runs);
-        Com<ID2D1PathGeometry> g;
-        if (FAILED(factory_->CreatePathGeometry(g.put()))) return;
+    // Oldest to newest as one stroked path (two figures where the sweep wraps to the left edge),
+    // so the line and its glow are one smooth band with no joins.
+    const int M = N - gapN;
+    Com<ID2D1PathGeometry> g;
+    if (FAILED(factory_->CreatePathGeometry(g.put()))) return;
+    {
         Com<ID2D1GeometrySink> sink;
         if (FAILED(g->Open(sink.put()))) return;
         bool open = false;
-        for (; k <= end; ++k) {
+        for (int k = 0; k < M; ++k) {
             const int i = (head + gapN + k) % N;
-            if (i == 0 && open) { sink->EndFigure(D2D1_FIGURE_END_OPEN); open = false; }   // the sweep wraps to the left edge
+            if (i == 0 && open) { sink->EndFigure(D2D1_FIGURE_END_OPEN); open = false; }
             if (!open) { sink->BeginFigure(pt(i), D2D1_FIGURE_BEGIN_HOLLOW); open = true; }
             else sink->AddLine(pt(i));
         }
-        --k;   // the next run starts where this one ended
         if (open) sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        sink->Close();
-        const float alpha = 0.25f + 0.75f * (float)(r + 1) / runs;
-        brush_->SetColor(rgb(traceColour_, alpha * 0.10f));
-        rt_->DrawGeometry(g.get(), brush_.get(), lw * 5.f, roundStroke_.get());
-        brush_->SetColor(rgb(traceColour_, alpha * 0.22f));
-        rt_->DrawGeometry(g.get(), brush_.get(), lw * 2.4f, roundStroke_.get());
-        brush_->SetColor(rgb(traceColour_, alpha));
-        rt_->DrawGeometry(g.get(), brush_.get(), lw, roundStroke_.get());
+        if (FAILED(sink->Close())) return;
     }
+    brush_->SetColor(rgb(traceColour_, 0.10f));
+    rt_->DrawGeometry(g.get(), brush_.get(), lw * 5.f, roundStroke_.get());
+    brush_->SetColor(rgb(traceColour_, 0.22f));
+    rt_->DrawGeometry(g.get(), brush_.get(), lw * 2.4f, roundStroke_.get());
+    brush_->SetColor(rgb(traceColour_));
+    rt_->DrawGeometry(g.get(), brush_.get(), lw, roundStroke_.get());
     const D2D1_POINT_2F p = pt((head - 1 + N) % N);
     brush_->SetColor(rgb(traceColour_, 0.3f));
     rt_->FillEllipse(D2D1::Ellipse(p, lw * 4.f, lw * 4.f), brush_.get());
@@ -1200,12 +1233,6 @@ void Renderer::draw(const Analyzer& a, const Settings& s) {
     QueryPerformanceFrequency(&freq);
     const float dt = std::clamp((float)(now.QuadPart - lastFrame_.QuadPart) / (float)freq.QuadPart, 0.f, 0.25f);
     lastFrame_ = now;
-    if (turnT_ >= 0.f) {   // road B turn: ease into the bend, hold it, ease back to straight
-        turnT_ += dt;
-        auto ease = [](float u) { u = std::clamp(u, 0.f, 1.f); return u * u * (3.f - 2.f * u); };
-        bend_ = turnDir_ * (ease(turnT_ / 1.3f) - ease((turnT_ - 2.1f) / 1.0f));
-        if (turnT_ > 3.1f) { turnT_ = -1.f; bend_ = 0.f; }
-    }
     if (rt_->CheckWindowState() & D2D1_WINDOW_STATE_OCCLUDED) return;
     if (!bgValid_ || bgKey_ != bgKey(a, s)) buildBackground(a, s);
 
@@ -1365,6 +1392,7 @@ void Renderer::drawVuPavement(const Analyzer& a, const Settings& s, const Layout
 }
 
 void Renderer::drawRoadB(const Analyzer& a, const Settings& s, const Layout& L) {
+    updateCurve(a, L);
     bendOn_ = true;
     vuMoving_ = s.roadMoves;
     vuScroll_ = a.roadScroll;
@@ -1482,7 +1510,8 @@ void Renderer::drawPosts(const Analyzer& a, const Layout& L, float clipTop) {
             posts.push_back({t, b.x, b.y, side ? -1.f : 1.f, hgt, sc, y, fade});
         }
     }
-    rt_->PushAxisAlignedClip(D2D1::RectF(0, clipTop, L.W, L.specBot), D2D1_ANTIALIAS_MODE_ALIASED);
+    // Posts leave the scene at the outer edges of the VU columns and the near edge of the road.
+    rt_->PushAxisAlignedClip(D2D1::RectF(L.pad, clipTop, L.W - L.pad, L.specBot), D2D1_ANTIALIAS_MODE_ALIASED);
     rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     // Pools of light on the road under each lamp, in two layers for a soft edge.
     for (const One& p : posts) {
