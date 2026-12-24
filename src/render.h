@@ -128,6 +128,7 @@ private:
         bool pulse;     // brightens on beats (tail-light glow)
     };
     std::vector<CarPart> car_;
+    float carYaw_ = 0.f, carBuiltYaw_ = 0.f;   // radians, positive = nose to the right
     float carDip_ = 0;
     Com<ID2D1StrokeStyle> roundStroke_;
     std::wstring toast_;
@@ -155,9 +156,9 @@ private:
     void drawVuPavement(const Analyzer& a, const Settings& s, const Layout& L);
     void fillTris(const std::vector<D2D1_TRIANGLE>& v, UINT32 c, float alpha);
     // Lampposts beside road B, drawn from unit-size geometry (base at 0,0, height 1, arm toward +x).
-    struct PostPart { Com<ID2D1PathGeometry> geo; int kind; };   // 0 body outline, 1 detail line, 2 lens
+    struct PostPart { Com<ID2D1PathGeometry> geo; int kind; };   // 0 body outline, 1 detail line, 2 lamp strip, 3 lit band
     std::vector<PostPart> post_;
-    float postLensX_ = 0, postLensY_ = 0, postLensW_ = 0, postLensH_ = 0;
+    float postLensX_ = 0, postLensY_ = 0;   // middle of the lamp strip
     void buildPost();
     void drawPosts(const Analyzer& a, const Layout& L, float clipTop);
     std::vector<D2D1_TRIANGLE> tris_[6];

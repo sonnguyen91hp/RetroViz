@@ -241,6 +241,7 @@ void Renderer::updateCurve(const Analyzer& a, const Layout& L) {
         if (d > 0.f && d < 0.5f) roadDist_ += d;
     }
     prevScroll_ = a.roadScroll;
+    carYaw_ = 0.f;
     constexpr float ramp = 0.3f, len = 1.8f;   // in road lengths: ease in, hold, ease out
     if (curveStart_ >= 0.f && roadDist_ > curveStart_ + len) curveStart_ = -1.f;
     if (curveStart_ < 0.f) { std::fill(std::begin(shiftTab_), std::end(shiftTab_), 0.f); return; }
@@ -249,6 +250,11 @@ void Renderer::updateCurve(const Analyzer& a, const Layout& L) {
         auto ease = [](float x) { x = std::clamp(x, 0.f, 1.f); return x * x * (3.f - 2.f * x); };
         return u < ramp ? ease(u / ramp) : u > len - ramp ? ease((len - u) / ramp) : 1.f;
     };
+    // The car points into the curve, by at most 7 degrees, as the bend passes under and just ahead of
+    // it. Rounded to a twentieth of a degree so its outlines are rebuilt only when the angle changes.
+    float bend = 0.f;
+    for (int j = 0; j <= 20; ++j) bend += w(roadDist_ + j * 0.02f - curveStart_) / 21.f;
+    carYaw_ = turnDir_ * std::round(bend * 7.f * 20.f) / 20.f * 3.14159265f / 180.f;
     const float scTop = L.roadTopHalf / L.roadBotHalf;
     const float A = turnDir_ * 0.26f * L.W / scTop;   // a full bend moves the far end by 13% of the width
     float slope = 0.f, x = 0.f;
@@ -520,6 +526,15 @@ void Renderer::buildCar(const Layout& L, int style) {
     };
     const UINT32 main = traceColour_, clip = clipColour_;
     const UINT32 roleColour[5] = {0x050606, main, mix(main, 0x000000, 0.30f), mix(main, 0x000000, 0.45f), clip};
+    // Turns a point of the 3D design by the car's angle and projects it. The designs show the right
+    // flank, so a left turn is the mirror image.
+    const float mirror = carYaw_ < 0.f ? -1.f : 1.f, cy = std::cos(carYaw_), sy = std::fabs(std::sin(carYaw_));
+    auto P3 = [&](float x, float y, float z) {
+        const float zc = z - kCarPivot, x2 = x * cy + zc * sy, z2 = zc * cy - x * sy + kCarPivot;
+        const float k = 1.f / (1.f + z2 / kCarCam);
+        return P(mirror * x2 * k, kCarHorizon - (kCarHorizon - y) * k);
+    };
+    carBuiltYaw_ = carYaw_;
     const float wBody = std::max(2.f, cw * 0.016f), wLine = std::max(1.5f, cw * 0.011f);
 
     ellipse(0, 0.0f, 1.15f, 0.08f, 0x000000, 0.85f, false);                                   // shadow
@@ -532,8 +547,8 @@ void Renderer::buildCar(const Layout& L, int style) {
             if (FAILED(factory_->CreatePathGeometry(geo.put()))) continue;
             Com<ID2D1GeometrySink> sink;
             if (FAILED(geo->Open(sink.put()))) continue;
-            const D2D1_POINT_2F q[4] = {P(s * (0.18f - g), 0.02f), P(s * (0.84f + g), 0.02f),
-                                        P(s * (1.00f + 2 * g), -0.09f - g), P(s * (0.06f - g), -0.09f - g)};
+            const D2D1_POINT_2F q[4] = {P3(s * (0.18f - g), 0.02f, 0), P3(s * (0.84f + g), 0.02f, 0),
+                                        P3(s * (1.00f + 2 * g), -0.09f - g, 0), P3(s * (0.06f - g), -0.09f - g, 0)};
             sink->BeginFigure(q[0], D2D1_FIGURE_BEGIN_FILLED);
             sink->AddLines(q + 1, 3);
             sink->EndFigure(D2D1_FIGURE_END_CLOSED);
@@ -547,10 +562,10 @@ void Renderer::buildCar(const Layout& L, int style) {
         if (FAILED(factory_->CreatePathGeometry(g.put()))) continue;
         Com<ID2D1GeometrySink> sink;
         if (FAILED(g->Open(sink.put()))) continue;
-        const float* q = design.pts + 2 * ln.start;
+        const float* q = design.pts + 3 * ln.start;
         const bool filled = ln.role == kSilhouette || ln.fill;
-        sink->BeginFigure(P(q[0], q[1]), filled ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
-        for (int k = 1; k < ln.count; ++k) sink->AddLine(P(q[2 * k], q[2 * k + 1]));
+        sink->BeginFigure(P3(q[0], q[1], q[2]), filled ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+        for (int k = 1; k < ln.count; ++k) sink->AddLine(P3(q[3 * k], q[3 * k + 1], q[3 * k + 2]));
         sink->EndFigure(ln.closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
         sink->Close();
         const UINT32 c = roleColour[ln.role];
@@ -1435,7 +1450,10 @@ void Renderer::drawRoadB(const Analyzer& a, const Settings& s, const Layout& L) 
     }
     bendOn_ = false;
     vuMoving_ = false;
-    if (s.roadCar) drawCar(L, a.beatPulse);   // the car stays level and centred
+    if (s.roadCar) {   // the car stays level and centred, but points into the curve
+        if (carYaw_ != carBuiltYaw_) buildCar(L, s.roadCar);
+        drawCar(L, a.beatPulse);
+    }
 }
 
 // A classic street lamp in outline: stepped plinth with a service door, a tapered pole that bends
@@ -1454,57 +1472,46 @@ void Renderer::buildPost() {
         if (SUCCEEDED(sink->Close())) post_.push_back(std::move(part));
     };
     auto P = [](float x, float y) { return D2D1::Point2F(x, y); };
-    const float pw = 0.075f, ph = 0.085f;
-    poly({P(-pw * .62f, 0), P(pw * .62f, 0), P(pw * .62f, -ph * .18f), P(pw * .5f, -ph * .25f), P(pw * .5f, -ph * .85f),
-          P(pw * .42f, -ph), P(-pw * .42f, -ph), P(-pw * .5f, -ph * .85f), P(-pw * .5f, -ph * .25f), P(-pw * .62f, -ph * .18f)}, 0);
-    poly({P(-pw * .22f, -ph * .33f), P(pw * .22f, -ph * .33f), P(pw * .22f, -ph * .75f), P(-pw * .22f, -ph * .75f)}, 1);
+    // Foot plate, tapered pedestal with corner fins, and a square column with a groove.
+    poly({P(-.075f, 0), P(.075f, 0), P(.075f, -.022f), P(-.075f, -.022f)}, 0);
+    poly({P(-.058f, -.022f), P(.058f, -.022f), P(.048f, -.17f), P(.03f, -.19f), P(-.03f, -.19f), P(-.048f, -.17f)}, 0);
+    for (float m : {-1.f, 1.f}) poly({P(m * .058f, -.022f), P(m * .03f, -.022f), P(m * .044f, -.12f)}, 1);
+    poly({P(-.026f, -.19f), P(.026f, -.19f), P(.026f, -.70f), P(-.026f, -.70f)}, 0);
+    poly({P(-.007f, -.21f), P(.007f, -.21f), P(.007f, -.68f), P(-.007f, -.68f)}, 1);
 
-    // Pole, bend and arm along one centre line, with a tapering width and a flare into the plinth.
-    const float arm = 0.30f, R = arm * 0.42f, ytop = -0.97f, yc = ytop + R, ys = -ph;
-    std::vector<D2D1_POINT_2F> cl{P(0, ys)};
-    for (int i = 1; i <= 20; ++i) cl.push_back(P(0, ys + (yc - ys) * i / 20.f));
-    for (int i = 1; i <= 16; ++i) {
-        const float t = i / 16.f * 1.5707963f;
-        cl.push_back(P(R - R * std::cos(t), yc - R * std::sin(t)));
-    }
-    for (int i = 1; i <= 12; ++i) {
-        const float t = i / 12.f;
-        cl.push_back(P(R + (arm - R) * t, ytop + 0.02f * t * t));
-    }
-    const int n = (int)cl.size();
-    const float wb = 0.034f, we = 0.014f;
-    std::vector<D2D1_POINT_2F> outline(2 * n);
-    for (int i = 0; i < n; ++i) {
-        const float u = (float)i / (n - 1);
-        float w = wb + (we - wb) * std::pow(u, 0.7f);
-        if (i < 4) w += wb * 0.9f * (1.f - i / 4.f) * (1.f - i / 4.f);
-        const D2D1_POINT_2F a = cl[std::max(0, i - 1)], b = cl[std::min(n - 1, i + 1)];
-        const float dx = b.x - a.x, dy = b.y - a.y, m = std::max(1e-6f, vlen(dx, dy));
-        const float nx = -dy / m * w / 2, ny = dx / m * w / 2;
+    // Neck, one chamfered corner and the rising arm, as a single outline with mitred corners.
+    const D2D1_POINT_2F cl[4] = {P(0, -.79f), P(0, -.905f), P(.05f, -.958f), P(.25f, -1.05f)};
+    const float hw[4] = {.019f, .019f, .017f, .014f};
+    std::vector<D2D1_POINT_2F> outline(8);
+    for (int i = 0; i < 4; ++i) {
+        auto normal = [&](int j) {
+            const float dx = cl[j + 1].x - cl[j].x, dy = cl[j + 1].y - cl[j].y, m = vlen(dx, dy);
+            return P(-dy / m, dx / m);
+        };
+        const D2D1_POINT_2F n0 = normal(std::max(0, i - 1)), n1 = normal(std::min(2, i));
+        const float sx = n0.x + n1.x, sy = n0.y + n1.y, m = vlen(sx, sy);
+        const float k = hw[i] / ((sx * n0.x + sy * n0.y) / m);
+        const float nx = sx / m * k, ny = sy / m * k;
         outline[i] = P(cl[i].x + nx, cl[i].y + ny);
-        outline[2 * n - 1 - i] = P(cl[i].x - nx, cl[i].y - ny);
+        outline[7 - i] = P(cl[i].x - nx, cl[i].y - ny);
     }
     poly(outline, 0);
-    for (float f : {0.13f, 0.16f}) {
-        const float yr = ys - (ys - yc) * f, h = wb * 0.75f;
-        poly({P(-h, yr), P(h, yr), P(h, yr - 0.012f), P(-h, yr - 0.012f)}, 1);
+
+    // Flat LED panel tilted along the arm, with its cells, then the junction box over the neck.
+    poly({P(.19f, -1.045f), P(.425f, -1.0925f), P(.433f, -1.0495f), P(.198f, -1.002f)}, 0);
+    for (int i = 1; i < 6; ++i) {
+        const float x = .19f + .235f * i / 6.f, y = -1.045f - .0475f * i / 6.f;
+        poly({P(x, y + .006f), P(x + .002f, y + .006f), P(x + .004f, y + .036f), P(x + .002f, y + .036f)}, 1);
     }
-    const float hx = cl.back().x, hy = cl.back().y, Lh = 0.15f, Dh = 0.035f;
-    std::vector<D2D1_POINT_2F> hood{P(hx - Lh * .08f, hy - Dh * .35f)};
-    for (int i = 1; i <= 12; ++i) {
-        const float t = i / 12.f;
-        hood.push_back(P(hx + Lh * t, hy - Dh * .55f * std::sin(3.14159265f * std::min(1.f, t * 1.15f)) - Dh * .1f));
-    }
-    for (auto q : {P(hx + Lh * 1.02f, hy + Dh * .15f), P(hx + Lh * .9f, hy + Dh * .5f), P(hx + Lh * .1f, hy + Dh * .45f),
-                   P(hx - Lh * .08f, hy + Dh * .2f)})
-        hood.push_back(q);
-    poly(hood, 0);
-    poly({P(hx + Lh * .18f, hy + Dh * .45f), P(hx + Lh * .86f, hy + Dh * .5f), P(hx + Lh * .8f, hy + Dh * .85f),
-          P(hx + Lh * .24f, hy + Dh * .82f)}, 2);
-    postLensX_ = hx + Lh * .52f;
-    postLensY_ = hy + Dh * .7f;
-    postLensW_ = Lh;
-    postLensH_ = Dh;
+    poly({P(-.042f, -.70f), P(.046f, -.70f), P(.046f, -.80f), P(-.042f, -.80f)}, 0);
+    for (float x : {-.03f, -.016f}) poly({P(x, -.715f), P(x, -.785f), P(x + .004f, -.785f), P(x + .004f, -.715f)}, 1);
+
+    // Lit parts: the strip under the panel, and two thin bands at the top of the pedestal.
+    poly({P(.208f, -1.0055f), P(.423f, -1.049f), P(.421f, -1.040f), P(.206f, -.9965f)}, 2);
+    poly({P(-.048f, -.165f), P(.048f, -.165f), P(.047f, -.171f), P(-.047f, -.171f)}, 3);
+    poly({P(-.046f, -.178f), P(.046f, -.178f), P(.045f, -.183f), P(-.045f, -.183f)}, 3);
+    postLensX_ = .3145f;
+    postLensY_ = -1.023f;
 }
 
 // Lampposts in matching pairs, one pair every four centre-line dashes, moving with the road and
@@ -1528,10 +1535,10 @@ void Renderer::drawPosts(const Analyzer& a, const Layout& L, float clipTop) {
         const float half = L.roadBotHalf + (L.specBot - y) / Hr * (L.roadTopHalf - L.roadBotHalf);   // not clamped
         const float sc = half / L.roadBotHalf;
         const float hgt = Hr * 0.78f * sc, fade = std::clamp((1.f - t) / 0.15f, 0.f, 1.f);
-        if (y - L.H * 0.0417f * sc - hgt * 1.05f > L.specBot) continue;   // completely gone
+        if (y - L.H * 0.0417f * sc - hgt * 1.1f > L.specBot) continue;   // completely gone
         for (int side = 0; side < 2; ++side) {
             // The whole plinth stands on the pavement, clear of the kerb face.
-            float xb = L.W / 2 - half - (hgt * 0.0465f + 14.f * sc * u);
+            float xb = L.W / 2 - half - (hgt * 0.0765f + 14.f * sc * u);
             if (side) xb = L.W - xb;
             const D2D1_POINT_2F b = bent(L, D2D1::Point2F(xb, y - L.H * 0.0417f * sc), std::min(y, L.specBot));
             posts.push_back({t, b.x, b.y, side ? -1.f : 1.f, hgt, sc, y, fade});
@@ -1542,16 +1549,16 @@ void Renderer::drawPosts(const Analyzer& a, const Layout& L, float clipTop) {
     rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     // Pools of light on the road under each lamp, in two layers for a soft edge.
     for (const One& p : posts) {
-        const float lx = p.x + p.sx * p.hgt * postLensX_, ly = p.y + p.hgt * (postLensY_ + 0.3f * postLensH_);
-        const float w = p.hgt * postLensW_ * 0.35f, ry = p.roadY + 6.f * p.sc * u;
+        const float lx = p.x + p.sx * p.hgt * postLensX_, ly = p.y + p.hgt * postLensY_;
+        const float w = p.hgt * 0.05f, ry = p.roadY + 6.f * p.sc * u;
         if (ry <= ly) continue;
         for (int layer = 0; layer < 2; ++layer) {
             const float g = layer ? 1.6f : 1.f;
             Quad q;
             q.p[0] = D2D1::Point2F(lx - w * g, ly);
             q.p[1] = D2D1::Point2F(lx + w * g, ly);
-            q.p[2] = D2D1::Point2F(lx + 5.f * w * g, ry);
-            q.p[3] = D2D1::Point2F(lx - 5.f * w * g, ry);
+            q.p[2] = D2D1::Point2F(lx + 2.6f * w * g, ry);
+            q.p[3] = D2D1::Point2F(lx - 2.6f * w * g, ry);
             brush_->SetColor(rgb(main, (layer ? 0.03f : 0.05f) + (layer ? 0.06f : 0.12f) * pulse) );
             brush_->SetOpacity(p.fade);
             fillQuad(rt_.get(), q);
@@ -1563,9 +1570,12 @@ void Renderer::drawPosts(const Analyzer& a, const Layout& L, float clipTop) {
         const float w = std::max(1.2f, 2.2f * p.sc * u) / p.hgt;
         brush_->SetOpacity(p.fade);
         for (const PostPart& part : post_) {
-            if (part.kind == 2) {
-                brush_->SetColor(rgb(main, 0.10f + 0.35f * pulse));
-                rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(postLensX_, postLensY_), postLensW_ * 0.7f, postLensH_ * 1.7f), brush_.get());
+            if (part.kind >= 2) {
+                if (part.kind == 2) {   // glow around the lamp strip, in two layers
+                    brush_->SetColor(rgb(main, 0.05f + 0.16f * pulse));
+                    rt_->DrawGeometry(part.geo.get(), brush_.get(), 0.085f, roundStroke_.get());
+                    rt_->DrawGeometry(part.geo.get(), brush_.get(), 0.040f, roundStroke_.get());
+                }
                 brush_->SetColor(rgb(lens));
                 rt_->FillGeometry(part.geo.get(), brush_.get());
                 continue;
